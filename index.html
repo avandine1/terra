@@ -408,6 +408,58 @@ nav .active{background:#50bacd29}
 @media(max-width:620px){#findSun span,#findMoon span{display:none}}
 @media(max-width:403px){nav button{width:30px}nav i{margin:0 2px}#findSun,#findMoon{padding:0 5px}}
 @media(max-width:346px){nav button{width:27px}#level{display:none}}
+/* Keep the corners reachable on either side of the notch in landscape. */
+.phone-wide{
+  --pad-left:max(12px,calc(env(safe-area-inset-left,0px) + 6px));
+  --pad-right:max(12px,calc(env(safe-area-inset-right,0px) + 6px));
+  --pad-bottom:max(9px,calc(env(safe-area-inset-bottom,0px) + 4px));
+}
+.phone-wide #brand{left:var(--pad-left);top:max(12px,env(safe-area-inset-top));font-size:19px;gap:7px}
+.phone-wide #brand svg{width:26px;height:26px}
+.phone-wide #conditions,.phone-wide #lunar{
+  top:auto;bottom:var(--pad-bottom);width:auto;height:44px;min-width:87px;
+  padding:0 12px;gap:7px;justify-content:center;border-radius:24px
+}
+.phone-wide #conditions{left:var(--pad-left);right:auto}
+.phone-wide #lunar{right:var(--pad-right);left:auto}
+.phone-wide #conditions svg,.phone-wide #phaseSmall{width:22px;height:22px}
+.phone-wide #conditions .led{left:24px;top:23px}
+.phone-wide #conditions>span:last-child,.phone-wide #lunar>span{font-size:0}
+.phone-wide #conditions small,.phone-wide #lunar small,.phone-wide #findMoon span,.phone-wide #findSun span,.phone-wide #hint{display:none}
+.phone-wide #conditions>span:last-child:before{content:"Clouds";font:550 12px system-ui}
+.phone-wide #lunar>span:before{content:"Phase";font:550 12px system-ui}
+.phone-wide nav{bottom:var(--pad-bottom);gap:0;padding:2px 5px;height:44px}
+.phone-wide nav button,.phone-wide #findMoon,.phone-wide #findSun{
+  width:clamp(32px,4.85vw,40px);height:38px;justify-content:center;padding:0;flex-shrink:0
+}
+.phone-wide nav i{margin:0 3px}
+.phone-wide #level{min-width:34px;font-size:11px}
+.phone-wide #info,.phone-wide #info[data-page=weather]{
+  top:auto;bottom:calc(var(--pad-bottom) + 52px);right:var(--pad-right);left:auto;
+  width:min(320px,calc(100vw - var(--pad-left) - var(--pad-right)));
+  max-height:calc(100dvh - var(--pad-bottom) - 62px);overscroll-behavior:contain
+}
+.phone-wide #info[data-page=weather]{left:var(--pad-left);right:auto}
+@media(max-width:680px){
+  .phone-wide #level,.phone-wide nav i{display:none}
+  .phone-wide #conditions,.phone-wide #lunar{padding:0 8px;min-width:80px;gap:4px}
+  .phone-wide #conditions .led{left:20px}
+}
+@media(max-width:540px){
+  .phone-wide #conditions,.phone-wide #lunar{width:44px;min-width:44px;padding:0}
+  .phone-wide #conditions>span:last-child,.phone-wide #lunar>span{display:none}
+}
+.phone-wide #info{padding:13px 16px 16px}
+.phone-wide #info h2{font-size:15px;margin-bottom:9px}
+.phone-wide #info dl{margin:9px 0;gap:5px}
+.phone-wide #phaseBig:not(:fullscreen){width:clamp(82px,calc(100dvh - 232px),154px);margin:6px auto}
+.phone-wide #viewEarth,.phone-wide #retry{margin-top:10px}
+@media(max-width:600px){
+ .phone-wide nav button,.phone-wide #findMoon,.phone-wide #findSun{width:30px}
+ .phone-wide nav{padding:2px 3px}
+ .phone-wide #conditions,.phone-wide #lunar{min-width:76px;padding:0 6px}
+}
+
 /* Hold the globe and its controls until the first cloudy frame. */
 body:not([data-visible]) > :not(:where(#sky,#brand,#load)){visibility:hidden}
 #load{
@@ -922,22 +974,34 @@ function sculpt(geo,deliver,dem) {
          }
       }
    }
-   // Spherical treetops, individually seeded at lower elevations. The crown
-   // envelope participates in parallax, silhouettes and shadow tests.
+   // Keep the forest climate mask, then give each tree its own patch
+   // of soil. Distances follow latitude so the spacing stays spherical.
+   const trees=[],occupied=new Uint8Array(W*H);
    for(let j=0;j<crowns.length;j+=2){
-      const x=crowns[j],y=crowns[j+1],cy=1/max(.29,sin(PI*(y+.5)/H));
-      const h=ground[(y*W+x)*4],dx=random()-.5,dy=random()-.5;
-      const r=max(1.12,(1.07+random()*1.67)*S),rx=r*cy,top=17+random()*29;
-      const span=ceilLocal(r),wide=ceilLocal(rx);
+      const x=crowns[j],y=crowns[j+1],i=y*W+x;
+      const turn=random()*2*PI,size=random(),hue=random(),slim=random();
+      if(occupied[i]||ground[4*i]<59)continue;
+      const lon=((x+.5)/W-.5)*2*PI,lat=(.5-(y+.5)/H)*PI;
+      const cy=1/max(.29,cos(lat)),base=ground[4*i];
+      const height=(.0105+.0087*size)*(1-.16*smooth(104,158,base));
+      const width=height*(.235+.08*slim);
+      const tint=sat(.18+.64*hue+.12*cos(lat*3)-.08*smooth(90,158,base));
+      const bearing=turn+.02;
+      trees.push(sin(lon)*cos(lat),sin(lat),cos(lon)*cos(lat),
+                 1+base*(.03113/255),width,height,tint,bearing);
+      // A soft root shadow and a separate, tapered proxy for sunlight.
+      // Neither modifies the elevation of the underlying land.
+      const r=width*W/(2*PI),space=max(.92,r*2.35),pad=max(1.6,r*1.28);
+      const span=Math.ceil(pad),wide=Math.ceil(pad*cy);
       for(let b=-span;b<=span;b++)for(let a=-wide;a<=wide;a++){
-         let rr=1-((a-dx)/rx)**2-((b-dy)/r)**2;
-         if(rr<=0)continue;
-         let k=4*((y+b)*W+((x+a+W)%W));
-         let t=sqrt(rr),c=h+top*(.19+.81*t);
-         if(ground[k]>=59&&ground[k+1]>=32&&ground[k]<c){ground[k]=c;ground[k+2]=65+190*t}
+         const d=sqrt((a/cy)**2+b*b),k=(y+b)*W+((x+a+W)%W);
+         if(d<space)occupied[k]=1;
+         if(d>=pad||ground[k*4]<57||ground[k*4+1]<30)continue;
+         const shade=(1-d/pad)*height/.022;
+         ground[k*4+2]=max(ground[k*4+2],255*shade);
       }
    }
-   function ceilLocal(v){return Math.ceil(v+.5)}
+
    const towns=geo.towns;
    for(let i=0;i<towns.length;i+=3){
      let x0=(towns[i]+18000)*W/36000,y0=(9000-towns[i+1])*W/36000,size=towns[i+2],radius=S*(.9+size*.027);
@@ -947,7 +1011,7 @@ function sculpt(geo,deliver,dem) {
        if(ground[k]>43)ground[k+3]+=60+random()*150
      }
    }
-   deliver({ground,W})
+   deliver({ground,W,trees:new Float32Array(trees)})
  }
  bake(1024);bake(4096);
 }
@@ -1330,7 +1394,16 @@ function axisView(yaw,pitch,roll){
  const right=mixVec(r,up,roll);
  return [right,cross(e,right),e]
 }
+let widePhone=false;
 function sceneSize(){
+ // Normal orbit in landscape uses the upper hemisphere as a close-up.
+ // Keep special astronomical views centred so their targets stay in frame.
+ if(widePhone&&!mode&&!moonCamera){
+   radius=Math.min(.48*width,Math.max(.90*height,Math.min(.445*width,1.04*height)));
+   const crop=Math.min(1,zoom*zoom)/Math.max(1,zoom);
+   cy=.477*height+crop*(radius-.38*height);
+   return
+ }
  radius=Math.min(.39*height,(width<height*.8?.426:.365)*width);
  cy=height*.477;
 }
@@ -1392,6 +1465,7 @@ function startFinder(which){
  positionFinder();dirty=true;
 }
 function positionFinder(){
+ sceneSize();
  let tall=width<height*.91;
  if(mode==='span'){
    // View at right angles to the Earth-Moon line, with the entire
@@ -1694,7 +1768,7 @@ function drawBody(el,obj,isMoon){
 }
 let lastSky=null,lastFocal=0;
 function drawSky(){
- setLens();
+ sceneSize();setLens();
  originX=width*.5;originY=cy;
  if(mode==='span'){
    const v=project(lunarPosition,frame);
@@ -1731,7 +1805,7 @@ function graphics(){
  precision highp float;
  precision highp sampler2D;
  uniform sampler2D polarGround,polarClouds;
- uniform sampler2D ground;
+ uniform sampler2D ground,treetops;
  uniform sampler2D clouds;
  uniform vec4 view;
  uniform float spin;
@@ -1898,7 +1972,8 @@ function graphics(){
     for(int j=0;j<5;j++){
        float stride=.0025*exp2(float(j)*.93);
        vec3 p=pos+stride*light;
-       float h=textureLod(ground,atlas(normalize(p)),max(lod,float(j)*.59)).r*mountain;
+       vec3 relief=textureLod(ground,atlas(normalize(p)),max(lod,float(j)*.59)).rgb;
+       float h=relief.r*mountain+relief.b*.011;
        occ=max(occ,(h-(length(p)-1.)) /stride);
     }
     return 1.-.49*smoothstep(.008,.71,occ);
@@ -2009,7 +2084,7 @@ function graphics(){
     float occlude=onCloud(point,light,lod);
     float g=noiseAt(n*3.);
     float sand=smoothstep(.38,.775,dry+.037*g);
-    float canopy=smoothstep(.11,.6,forest);
+    float canopy=smoothstep(.01,.54,forest);
     float snow=max(smoothstep(.88,.975,dry),smoothstep(.026,.030,altitude+latitude*.0006+g*.0016))*(1.-canopy);
     float grainA=noiseAt(11.*n+g*.009);
     float fleck=noiseAt(30.*n+grainA*.004);
@@ -2042,8 +2117,7 @@ function graphics(){
        green=mix(green,sandBed,.78*sahara);
     }
 
-    vec3 leaves=mix(vec3(0.0510,0.3490,0.1686),vec3(0.5922,0.7843,0.2627),clamp(.1+.63*forest+.31*g+.31*grainA,0.,1.));
-    green=mix(green,leaves,canopy);
+    green=mix(green,vec3(.095,.34,.117),canopy*.48);
     green=mix(green,vec3(0.9608,0.9843,0.9765),snow);
     float sea=1.-smoothstep(.0003,.0016,altitude);
     float occ=clamp(1.-(textureLod(ground,uv,max(lod+1.,2.7)).r-value.r)*1.63,.41,1.);
@@ -2268,6 +2342,32 @@ function graphics(){
        col+=aura*(.12+.27*lightSide)*pow(limb,10.);
        result=vec4(col,1.);
     }
+    vec4 tree=texelFetch(treetops,ivec2(gl_FragCoord.xy),0);
+    if(tree.a>.001){
+       vec3 data=tree.rgb/tree.a;
+       bool beyond=data.z>.50;
+       float treeR=1.+(data.z-(beyond?.505:0.))/11.6;
+       if(groundT<0.||(!beyond&&treeR*treeR>b2+groundT*groundT)){
+          float t=sqrt(max(0.,treeR*treeR-b2))*(beyond?-1.:1.);
+          vec3 p=foot+back*t,n=normalize(p);
+          float elev=dot(n,light);
+          float day=smoothstep(-.20,.17,elev);
+          float shade=onCloud(p,light,cloudLod);
+          float tint=clamp((data.r-.19)/.81,0.,1.);
+          vec3 foliage=mix(vec3(.04,.355,.175),vec3(.31,.675,.182),smoothstep(.06,.69,tint));
+          foliage=mix(foliage,vec3(.66,.84,.214),smoothstep(.58,1.,tint));
+          vec3 paint=data.r<.11?vec3(.52,.274,.114):foliage;
+          float glow=data.g/.78;
+          paint+=max(0.,glow-.73)*vec3(.27,.22,.031);
+          vec3 sunny=mix(vec3(1.27,.78,.41),vec3(1.05,1.01,.94),smoothstep(.0,.5,elev));
+          vec3 color=paint*glow*mix(vec3(.045,.081,.13),sunny*shade,day);
+          float limb=pow(1.-clamp(t,0.,1.),3.65);
+          color=mix(color,aura,(.038+.20*lightSide)*limb);
+          float alpha=tree.a+(1.-tree.a)*result.a;
+          result=vec4((result.rgb*result.a*(1.-tree.a)+color*tree.a)/max(.001,alpha),alpha);
+       }
+    }
+
     if(hasClouds){
        vec4 puff=vec4(0.);
        if(bankT>groundT){
@@ -2319,6 +2419,155 @@ function graphics(){
     if(type===T)gl.texParameteri(T,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
     return texture
  }
+ // One reusable faceted fir, drawn in a single instanced call. Its base
+ // points along the local radius, independent of the orbiting camera.
+ function makeWoods(){
+   const vs=`#version 300 es
+   layout(location=0) in vec4 vertex;
+   layout(location=1) in vec4 root;
+   layout(location=2) in vec4 shape;
+   uniform mat3 camera;
+   uniform float rotation,distanceR,focus;
+   uniform vec2 center,screen;
+   out vec3 point,surface;
+   out vec2 pigment;
+   void main(){
+     vec3 n=root.xyz;
+     vec3 e=normalize(vec3(n.z,0.,-n.x)),v=cross(n,e);
+     float a=shape.w,c=cos(a),s=sin(a);
+     vec3 x=c*e+s*v,y=c*v-s*e;
+     float co=cos(rotation),si=sin(rotation);
+     mat3 viewRotation=transpose(camera)*mat3(co,0.,si,0.,1.,0.,-si,0.,co);
+     vec3 radial=viewRotation*n,base=radial*root.w;
+     vec3 above=normalize(vec3(0.,0.,distanceR)-base);
+     vec3 local=viewRotation*(n*(shape.y*vertex.z)+shape.x*(x*vertex.x+y*vertex.y));
+     surface=base+local;
+     vec3 axis=normalize(vec3(1.,0.,0.)-above*above.x);
+     float angle=-.985*smoothstep(.34,.94,dot(radial,above));
+     point=base+local*cos(angle)+cross(axis,local)*sin(angle)+axis*dot(axis,local)*(1.-cos(angle));
+     float z=distanceR-point.z;
+     vec2 clip=(center*2./screen-1.)*z+2.*focus*point.xy/screen;
+     float nearZ=distanceR-1.048,farZ=distanceR+.53;
+     gl_Position=vec4(clip,((farZ+nearZ)*z-2.*farZ*nearZ)/(farZ-nearZ),z);
+     pigment=vec2(vertex.w<0. ? 0. : .19+.81*shape.z,abs(vertex.w));
+   }`;
+   const fs=`#version 300 es
+   precision highp float;
+   uniform vec3 sunlight;
+   uniform float distanceR;
+   in vec3 point,surface;
+   in vec2 pigment;
+   out vec4 layer;
+   void main(){
+     vec3 normal=normalize(cross(dFdx(surface),dFdy(surface)));
+     vec3 eye=normalize(vec3(0.,0.,distanceR)-point);
+     float front=dot(point,eye);
+     if(front<0.&&length(cross(point,eye))<1.)discard;
+     float key=clamp(.16+.84*dot(normal,sunlight),0.,1.);
+     float fill=.42+.086*dot(normal,normalize(point));
+     float lighting=pigment.y*(fill+.64*key);
+     // Store radial elevation for the terrain depth comparison. A second
+     // interval distinguishes branches beyond the tangent against the sky.
+     float radial=clamp((length(point)-1.)*11.6,0.,.49);
+     layer=vec4(pigment.x,lighting*.78,radial+(front<0.?.505:0.),1.);
+   }`;
+   const pipeline=gl.createProgram();
+   for(const [type,code] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
+     const shader=gl.createShader(type);
+     gl.shaderSource(shader,code);gl.compileShader(shader);
+     if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
+     gl.attachShader(pipeline,shader);
+   }
+   gl.linkProgram(pipeline);
+   if(!gl.getProgramParameter(pipeline,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(pipeline));
+   const uniforms={};
+   for(const name of ['camera','rotation','distanceR','focus','center','screen','sunlight'])uniforms[name]=gl.getUniformLocation(pipeline,name);
+   const vao=gl.createVertexArray(),model=[],faces=[];
+   gl.bindVertexArray(vao);
+   function add(x,y,z,tone){model.push(x,y,z,tone);return model.length/4-1}
+   function ring(sides,r,z,tone,angle){
+      const ids=[];
+      for(let i=0;i<sides;i++){
+        const a=i*Math.PI*2/sides+angle;
+        ids.push(add(r*Math.cos(a),r*Math.sin(a),z,tone));
+      }
+      return ids;
+   }
+   const base=ring(5,.159,-.13,-.89,0),neck=ring(5,.134,.36,-1.05,0);
+   for(let i=0;i<5;i++){
+      let j=(i+1)%5;faces.push(base[i],base[j],neck[i],neck[i],base[j],neck[j]);
+   }
+   function tier(z,r,top,angle,shade){
+      const rim=ring(7,r,z,shade,angle),tip=add(0,0,top,shade+.38),bottom=add(0,0,z-.045,shade*.59);
+      for(let i=0;i<7;i++){
+        let j=(i+1)%7;faces.push(rim[i],rim[j],tip,rim[j],rim[i],bottom);
+      }
+   }
+   tier(.27,1.,.647,.00,.77);
+   tier(.463,.815,.83,.37,.87);
+   tier(.645,.59,1.,.14,.96);
+   function vertexBuffer(){
+     const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);return buffer
+   }
+   function attr(i,stride,offset,divisor){
+     gl.enableVertexAttribArray(i);
+     gl.vertexAttribPointer(i,4,gl.FLOAT,false,stride,offset);
+     gl.vertexAttribDivisor(i,divisor)
+   }
+   vertexBuffer();gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(model),gl.STATIC_DRAW);attr(0,16,0,0);
+   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(faces),gl.STATIC_DRAW);
+   const forest=vertexBuffer();attr(1,32,0,1);attr(2,32,16,1);
+   gl.bindVertexArray(null);
+   let count=0,w=0,h=0;
+   const sampler=create(8,'treetops');
+   gl.texParameteri(T,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+   gl.texParameteri(T,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+   const target=gl.createFramebuffer(),resolved=gl.createFramebuffer();
+   const color=gl.createRenderbuffer(),depth=gl.createRenderbuffer();
+   const rates=gl.getInternalformatParameter(gl.RENDERBUFFER,gl.RGBA8,gl.SAMPLES);
+   const depths=gl.getInternalformatParameter(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,gl.SAMPLES);
+   const samples=Array.from(rates).find(k=>k<=4&&depths.includes(k))||0;
+   function resizeForest(){
+     w=canvas.width;h=canvas.height;
+     gl.activeTexture(gl.TEXTURE8);gl.bindTexture(T,sampler);
+     gl.texImage2D(T,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+     gl.bindFramebuffer(gl.FRAMEBUFFER,resolved);
+     gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,T,sampler,0);
+     gl.bindFramebuffer(gl.FRAMEBUFFER,target);
+     for(const [attachment,buffer,format] of [[gl.COLOR_ATTACHMENT0,color,gl.RGBA8],[gl.DEPTH_ATTACHMENT,depth,gl.DEPTH_COMPONENT24]]){
+        gl.bindRenderbuffer(gl.RENDERBUFFER,buffer);
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER,w*h>3400000?0:samples,format,w,h);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER,attachment,gl.RENDERBUFFER,buffer)
+     }
+     gl.bindRenderbuffer(gl.RENDERBUFFER,null);
+   }
+   return {
+     put(seeds){
+       gl.bindBuffer(gl.ARRAY_BUFFER,forest);gl.bufferData(gl.ARRAY_BUFFER,seeds,gl.STATIC_DRAW);
+       count=seeds.length/8;
+     },
+     draw(){
+       if(canvas.width!==w||canvas.height!==h)resizeForest();
+       gl.bindFramebuffer(gl.FRAMEBUFFER,target);
+       gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+       gl.enable(gl.DEPTH_TEST);gl.enable(gl.CULL_FACE);
+       gl.useProgram(pipeline);gl.bindVertexArray(vao);
+       gl.uniformMatrix3fv(uniforms.camera,false,frame.flat());
+       gl.uniform1f(uniforms.rotation,earthAngle);gl.uniform1f(uniforms.distanceR,observer);
+       gl.uniform1f(uniforms.focus,focal*scale);gl.uniform2f(uniforms.screen,w,h);
+       gl.uniform2f(uniforms.center,originX*scale,h-originY*scale);
+       gl.uniform3fv(uniforms.sunlight,solarView);
+       gl.drawElementsInstanced(gl.TRIANGLES,faces.length,gl.UNSIGNED_SHORT,0,count);
+       gl.bindVertexArray(null);gl.disable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
+       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
+       gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+       gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.useProgram(program)
+     }
+   }
+ }
+ const woods=makeWoods();
+
  const met=create(4,'atmosphereData');
  gl.texImage2D(T,0,gl.RG8,1,1,0,gl.RG,gl.UNSIGNED_BYTE,null);
  const moonTex=create(5,'moonRelief');
@@ -2350,7 +2599,7 @@ function graphics(){
    m.y=y+rows;
    if(m.y===h){
      gl.generateMipmap(T);gl.deleteTexture(active[i]);active[i]=fresh[i];fresh[i]=null;
-     if(i)cloudsReady=true;else W=w;
+     if(i)cloudsReady=true;else {W=w;woods.put(m.trees)}
      dirty=true;return true
    }
    gl.bindTexture(T,active[i]);return false
@@ -2365,6 +2614,7 @@ function graphics(){
    },
    draw(){
      gl.viewport(0,0,canvas.width,canvas.height);
+     woods.draw();
      gl.uniform4f(view,originX*scale,canvas.height-originY*scale,radius*zoom*scale,W);
      gl.uniform1f(spin,earthAngle);gl.uniform1f(distanceR,observer);
      gl.uniformMatrix3fv(camera,false,frame.flat());
@@ -2449,6 +2699,9 @@ let renderer,visible=false,warmup=null,primed=false,settleFrames=0;
 if(!gl){document.body.classList.add('software');$('source').title='Simplified rendering. Enable WebGL 2 for volumetric clouds and lens flare.'}
 function resize(){
  width=innerWidth;height=innerHeight;
+ widePhone=width>height&&height<=540&&width<=1050&&
+   (navigator.maxTouchPoints>0||matchMedia('(pointer:coarse)').matches);
+ document.documentElement.classList.toggle('phone-wide',widePhone);
  scale=gl?Math.min(devicePixelRatio,2,Math.sqrt(7600000/(width*height))):Math.min(1,Math.sqrt(520000/(width*height)));
  canvas.width=Math.round(width*scale);canvas.height=Math.round(height*scale);
  sceneSize();
@@ -2610,7 +2863,7 @@ requestAnimationFrame(animate);
 let stage=null,staging=0,coastQueue=[];
 function start(){
  if(!gl){startClassic();return}
- const src=sculpt.toString()+';onmessage=async e=>{const bytes=Uint8Array.from(atob(e.data.dem),v=>v.charCodeAt(0));const data=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();sculpt(e.data.geo,m=>postMessage(m,[m.ground.buffer]),new Uint8Array(data))}';
+ const src=sculpt.toString()+';onmessage=async e=>{const bytes=Uint8Array.from(atob(e.data.dem),v=>v.charCodeAt(0));const data=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();sculpt(e.data.geo,m=>postMessage(m,[m.ground.buffer,m.trees.buffer]),new Uint8Array(data))}';
  const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'})),w=new Worker(url);
  w.onmessage=({data})=>{
     if(!ready){renderer.upload(data,0);document.body.dataset.res=data.W;ready=dirty=true}
