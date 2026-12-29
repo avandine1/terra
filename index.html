@@ -503,7 +503,7 @@ body[data-visible] :is(#world,#sun,#moon,#lunar,#conditions,#hint,nav){animation
 <dl><dt>Forecast for</dt><dd id="validTime">Checking…</dd><dt>Model run</dt><dd id="runTime">—</dd><dt>GFS fields</dt><dd id="fieldNames">—</dd></dl>
 <button id="retry">Refresh forecast</button>
 <p>Each page load checks the <a href="https://registry.opendata.aws/noaa-gfs-bdp-pds/" target="_blank" rel="noopener">NOAA Global Forecast System</a> for the nearest forecast hour. Forecast cloud cover constrains where clusters appear. Cloud water influences thickness. Press C or select the cloud icon to uncover the terrain. Rounded forms and heights are illustrative.</p>
-<p>Sunlight follows the UTC clock. Land elevation and ocean depth come from <a href="https://www.generic-mapping-tools.org/remote-datasets/earth-relief.html" target="_blank" rel="noopener">SRTM15+ via GMT</a> and Natural Earth geography. Heights are exaggerated and trees are generated. If the feed is unavailable, the globe uses the last successful forecast or a dated 0.75° NOAA snapshot.</p>
+<p>Sunlight follows the UTC clock. Land elevation and ocean depth come from <a href="https://www.generic-mapping-tools.org/remote-datasets/earth-relief.html" target="_blank" rel="noopener">SRTM15+ via GMT</a> and Natural Earth geography. Heights are exaggerated and the mix of broadleaf trees and pines is estimated from latitude, elevation and region. If the feed is unavailable, the globe uses the last successful forecast or a dated 0.75° NOAA snapshot.</p>
 </section>
 <section id="spaceInfo">
 <h2>Moon from Earth</h2>
@@ -977,7 +977,41 @@ function sculpt(geo,deliver,dem) {
    }
    // Keep the forest climate mask, then give each tree its own patch
    // of soil. Distances follow latitude so the spacing stays spherical.
-   const trees=[],occupied=new Uint8Array(W*H);
+   const trees=[],pines=[],occupied=new Uint8Array(W*H);
+   // A stylized habitat estimate within the existing forest mask, not a
+   // surveyed species map. Range and elevation vary the mix continuously.
+   function pineAt(x,y){
+      const u=(x+.5)/W,v=(y+.5)/H,lat=90-180*v,lon=360*u-180;
+      if(lat<9)return false;
+      const elevation=altitude(u,v);
+      function belt(cx,cy,rx,ry){
+        return 1-smooth(.06,1,((lon-cx)/rx)**2+((lat-cy)/ry)**2)
+      }
+      const boreal=smooth(40,57,lat);
+      const upland=smooth(420,1940,elevation);
+      // Lower timber belts in temperate regions and a higher threshold
+      // near the tropics. Keep low, hot forests largely broadleaf.
+      const temperate=smooth(24,40,lat);
+      const western=belt(-119,46,15,22);
+      const eastern=belt(-84,32,16,9);
+      const mediterranean=belt(14,39,34,9);
+      const mexico=belt(-101,21,18,13);
+      const asia=max(belt(91,30,31,8),belt(113,27,22,15));
+      const range=max(temperate,smooth(9,18,lat)*max(mexico,asia,eastern,mediterranean));
+      if(range<=0)return false;
+      let share=.085+.31*boreal+.22*upland*temperate;
+      share+=max(.235*western,.235*eastern,.17*mediterranean,
+                 (.025+.36*upland)*mexico,(.03+.30*upland)*asia);
+      // Coherent stands with individual exceptions. Use a coordinate hash
+      // so switching species never moves other trees or alters city lights.
+      const patch=noise(G,4*u*N+317,4*v*M+147);
+      let k=Math.imul(x+1,374761393)^Math.imul(y+1,668265263);
+      k=Math.imul(k^(k>>>13),1274126177);
+      const draw=((k^(k>>>16))>>>0)/4294967296;
+      return draw<min(.76,share*range*(.56+1.04*smooth(-.35,.41,patch)));
+   }
+
+
    for(let j=0;j<crowns.length;j+=2){
       const x=crowns[j],y=crowns[j+1],i=y*W+x;
       const turn=random()*2*PI,size=random(),hue=random(),slim=random();
@@ -987,18 +1021,22 @@ function sculpt(geo,deliver,dem) {
       const height=(.0081+.0068*size)*(1-.16*smooth(104,158,base));
       const width=height*(.36+.125*slim);
       const tint=sat(.18+.64*hue+.12*cos(lat*3)-.08*smooth(90,158,base));
-      const bearing=turn+.02;
-      trees.push(sin(lon)*cos(lat),sin(lat),cos(lon)*cos(lat),
-                 1+base*(.03113/255),width,height,tint,bearing);
+      const pine=pineAt(x,y);
+      const treeHeight=pine?height*1.36:height;
+      const radius=pine?width*.94:width;
+      const color=pine ? .055+.36*hue : tint;
+      const instances=pine?pines:trees;
+      instances.push(sin(lon)*cos(lat),sin(lat),cos(lon)*cos(lat),
+                     1+base*(.03113/255),radius,treeHeight,color,turn+.02);
       // A soft root shadow and a separate, tapered proxy for sunlight.
       // Neither modifies the elevation of the underlying land.
-      const r=width*W/(2*PI),space=max(.92,r*1.94),pad=max(1.6,r*1.28);
+      const r=width*W/(2*PI),space=max(.92,r*1.94),pad=max(1.6,r*1.28*radius/width);
       const span=Math.ceil(pad),wide=Math.ceil(pad*cy);
       for(let b=-span;b<=span;b++)for(let a=-wide;a<=wide;a++){
          const d=sqrt((a/cy)**2+b*b),k=(y+b)*W+((x+a+W)%W);
          if(d<space)occupied[k]=1;
          if(d>=pad||ground[k*4]<57||ground[k*4+1]<30)continue;
-         const shade=(1-d/pad)*height/.022;
+         const shade=(1-d/pad)*treeHeight/.022;
          ground[k*4+2]=max(ground[k*4+2],255*shade);
       }
    }
@@ -1012,7 +1050,7 @@ function sculpt(geo,deliver,dem) {
        if(ground[k]>43)ground[k+3]+=60+random()*150
      }
    }
-   deliver({ground,W,trees:new Float32Array(trees)})
+   deliver({ground,W,trees:new Float32Array(trees),pines:new Float32Array(pines)})
  }
  bake(1024);bake(4096);
 }
@@ -2484,7 +2522,7 @@ function graphics(){
     if(type===T)gl.texParameteri(T,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
     return texture
  }
- // One reusable broadleaf tree, drawn in a single instanced call. Its base
+ // Two instanced tree meshes share a shader. Each trunk
  // points along the local radius, independent of the orbiting camera.
  function makeWoods(){
    const vs=`#version 300 es
@@ -2582,6 +2620,30 @@ function graphics(){
    bough(.442,.263,.555,.576,.26,.86,.07);
    bough(-.278,.4,.641,.598,.271,.92,.68);
    bough(-.04,.012,.738,.77,.266,1.032,.52);
+   // Reuse the same trunk, radial frame and depth pass for both species.
+   const broadCount=faces.length;
+   faces.push(...faces.slice(0,30));
+   // Stagger the whorls. The ridges taper from lighter shoots to drooping
+   // branch tips and the notches between tips remain visible from above.
+   function whorl(r,z,peak,turn,tone){
+      const rim=[],n=14;
+      for(let i=0;i<n;i++){
+         const angle=turn+i*2*Math.PI/n;
+         const tip=i%2===0;
+         const reach=r*(tip?1:.735)*(1+.054*Math.sin(angle*3.+turn));
+         rim.push(add(reach*Math.cos(angle),reach*Math.sin(angle),
+                      z+(tip?0:.056),tone*(tip?1:.77)));
+      }
+      const center=add(0,0,peak,tone*1.40),under=add(0,0,z-.022,tone*.54);
+      for(let i=0;i<n;i++){
+        const j=(i+1)%n;
+        faces.push(rim[i],rim[j],center,rim[j],rim[i],under);
+      }
+   }
+   whorl(1.04,.208,.656,.14,.74);
+   whorl(.81,.426,.834,.56,.87);
+   whorl(.568,.637,1.02,.32,1.01);
+
    function vertexBuffer(){
      const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);return buffer
    }
@@ -2590,12 +2652,34 @@ function graphics(){
      gl.vertexAttribPointer(i,4,gl.FLOAT,false,stride,offset);
      gl.vertexAttribDivisor(i,divisor)
    }
-   vertexBuffer();gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(model),gl.STATIC_DRAW);attr(0,16,0,0);
-   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+   const mesh=vertexBuffer();
+   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(model),gl.STATIC_DRAW);
+   const indices=gl.createBuffer();
+   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices);
    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(faces),gl.STATIC_DRAW);
-   const forest=vertexBuffer();attr(1,32,0,1);attr(2,32,16,1);
-   gl.bindVertexArray(null);
-   let count=0,w=0,h=0;
+   function batch(array,offset,length){
+     gl.bindVertexArray(array);
+     gl.bindBuffer(gl.ARRAY_BUFFER,mesh);attr(0,16,0,0);
+     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices);
+     const instances=vertexBuffer();attr(1,32,0,1);attr(2,32,16,1);
+     gl.bindVertexArray(null);
+     let count=0;
+     return {
+       put(seeds){
+         gl.bindBuffer(gl.ARRAY_BUFFER,instances);
+         gl.bufferData(gl.ARRAY_BUFFER,seeds,gl.STATIC_DRAW);
+         count=seeds.length/8;
+       },
+       draw(){
+         if(!count)return;
+         gl.bindVertexArray(array);
+         gl.drawElementsInstanced(gl.TRIANGLES,length,gl.UNSIGNED_SHORT,offset*2,count);
+       }
+     }
+   }
+   const deciduous=batch(vao,0,broadCount);
+   const conifers=batch(gl.createVertexArray(),broadCount,faces.length-broadCount);
+   let w=0,h=0;
    const sampler=create(8,'treetops');
    gl.texParameteri(T,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
    gl.texParameteri(T,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
@@ -2619,22 +2703,19 @@ function graphics(){
      gl.bindRenderbuffer(gl.RENDERBUFFER,null);
    }
    return {
-     put(seeds){
-       gl.bindBuffer(gl.ARRAY_BUFFER,forest);gl.bufferData(gl.ARRAY_BUFFER,seeds,gl.STATIC_DRAW);
-       count=seeds.length/8;
-     },
+     put(trees,pines){deciduous.put(trees);conifers.put(pines)},
      draw(){
        if(canvas.width!==w||canvas.height!==h)resizeForest();
        gl.bindFramebuffer(gl.FRAMEBUFFER,target);
        gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
        gl.enable(gl.DEPTH_TEST);gl.enable(gl.CULL_FACE);
-       gl.useProgram(pipeline);gl.bindVertexArray(vao);
+       gl.useProgram(pipeline);
        gl.uniformMatrix3fv(uniforms.camera,false,frame.flat());
        gl.uniform1f(uniforms.rotation,earthAngle);gl.uniform1f(uniforms.distanceR,observer);
        gl.uniform1f(uniforms.focus,focal*scale);gl.uniform2f(uniforms.screen,w,h);
        gl.uniform2f(uniforms.center,originX*scale,h-originY*scale);
        gl.uniform3fv(uniforms.sunlight,solarView);
-       gl.drawElementsInstanced(gl.TRIANGLES,faces.length,gl.UNSIGNED_SHORT,0,count);
+       deciduous.draw();conifers.draw();
        gl.bindVertexArray(null);gl.disable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
        gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
@@ -2677,7 +2758,7 @@ function graphics(){
    m.y=y+rows;
    if(m.y===h){
      gl.generateMipmap(T);gl.deleteTexture(active[i]);active[i]=fresh[i];fresh[i]=null;
-     if(i)cloudsReady=true;else {W=w;woods.put(m.trees)}
+     if(i)cloudsReady=true;else {W=w;woods.put(m.trees,m.pines)}
      dirty=true;return true
    }
    gl.bindTexture(T,active[i]);return false
@@ -2942,7 +3023,7 @@ requestAnimationFrame(animate);
 let stage=null,staging=0,coastQueue=[];
 function start(){
  if(!gl){startClassic();return}
- const src=sculpt.toString()+';onmessage=async e=>{const bytes=Uint8Array.from(atob(e.data.dem),v=>v.charCodeAt(0));const data=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();sculpt(e.data.geo,m=>postMessage(m,[m.ground.buffer,m.trees.buffer]),new Uint8Array(data))}';
+ const src=sculpt.toString()+';onmessage=async e=>{const bytes=Uint8Array.from(atob(e.data.dem),v=>v.charCodeAt(0));const data=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();sculpt(e.data.geo,m=>postMessage(m,[m.ground.buffer,m.trees.buffer,m.pines.buffer]),new Uint8Array(data))}';
  const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'})),w=new Worker(url);
  w.onmessage=({data})=>{
     if(!ready){renderer.upload(data,0);document.body.dataset.res=data.W;ready=dirty=true}
