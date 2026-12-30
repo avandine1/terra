@@ -514,7 +514,7 @@ body[data-visible] :is(#world,#sun,#moon,#lunar,#conditions,#hint,nav){animation
 <input type="range" id="cloudOpacity" min="0" max="100" value="96" style="width:100%;accent-color:#74ead3">
 <dl><dt>Forecast for</dt><dd id="validTime">Checking…</dd><dt>Model run</dt><dd id="runTime">—</dd><dt>GFS fields</dt><dd id="fieldNames">—</dd></dl>
 <button id="retry">Refresh forecast</button>
-<p>Each page load checks the <a href="https://registry.opendata.aws/noaa-gfs-bdp-pds/" target="_blank" rel="noopener">NOAA Global Forecast System</a> for the nearest forecast hour. Forecast cloud cover constrains where clusters appear. Cloud water influences thickness. Press C or select the cloud icon to uncover the terrain. Cloud shapes and heights are stylized. Auroras and lightning are simulated. City lights are drawn around population centres.</p>
+<p>Each page load checks the <a href="https://registry.opendata.aws/noaa-gfs-bdp-pds/" target="_blank" rel="noopener">NOAA Global Forecast System</a> for the nearest forecast hour. Forecast cloud cover constrains where clusters appear. Cloud water influences thickness. Press C or select the cloud icon to uncover the terrain. Cloud shapes and heights are stylized. Auroras and lightning are simulated. City lights follow population centres. Individual lights are illustrative.</p>
 <p>Sunlight follows the UTC clock. Land elevation and ocean depth come from <a href="https://www.generic-mapping-tools.org/remote-datasets/earth-relief.html" target="_blank" rel="noopener">SRTM15+ via GMT</a> and Natural Earth geography. Peaks are smoothed and exaggerated. The mix of broadleaf trees and pines is estimated from latitude, elevation and region. If the feed is unavailable, the globe uses the last successful forecast or a dated 0.75° NOAA snapshot.</p>
 </section>
 <section id="spaceInfo">
@@ -1142,7 +1142,8 @@ const canvas=$('world'),sky=$('sky');
 const gl=canvas.getContext('webgl2',{alpha:true,antialias:false,depth:false,premultipliedAlpha:false});
 const TAU=2*Math.PI,clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 let earthAngle=0,zoom=1,target=1;
-let seaTime=0;
+let seaTime=0,auroraTime=0,polarFrame=0;
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
 let playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;
 let vx=0,vy=0,dirty=true,ready=false,width,height,radius,cy,scale;
 /* Cloud cover is a snapshot in Earth-fixed coordinates. Keep the blue
@@ -1997,7 +1998,7 @@ function graphics(){
  precision highp float;
  precision highp sampler2D;
  uniform sampler2D polarGround,polarClouds;
- uniform sampler2D ground,treetops;
+ uniform sampler2D ground,treetops,lamps;
  uniform sampler2D clouds;
  uniform vec4 view;
  uniform float spin;
@@ -2282,6 +2283,31 @@ function graphics(){
  }
 
 
+ // Scatter light into irregular clusters. Two independent scales rotate
+ // through one another so the pattern cannot line up along meridians.
+ vec3 neighbourhood(vec3 n,float density,float footprint){
+    vec2 p=vec2(atan(n.x,n.z),asin(clamp(n.y,-1.,1.)))*652.;
+    vec2 bend=vec2(noiseAt(n*.64+.21),noiseAt(n.zxy*.75+.37));
+    p+=bend*1.28;
+    float grain=noiseAt(n*6.24+.265);
+    float small=noiseAt(n.zxy*13.7+.32);
+    float groups=noiseAt(n.yzx*2.67+.67);
+    float cluster=.64*groups+.42*grain+.20*small;
+    float core=smoothstep(.018,.52,density);
+    float intensity=smoothstep(.012,.24,density+.31*cluster);
+    float patches=smoothstep(-.18,.28,cluster+.095*core);
+    float lod=log2(max(.001,footprint*28.));
+    vec2 a=textureLod(lamps,mat2(.917,.399,-.399,.917)*p*(28./512.),lod).rg;
+    vec2 b=textureLod(lamps,mat2(.58,-.815,.815,.58)*p*(61./512.)+.317,lod+1.12).rg;
+    vec2 points=a*(.37+1.03*patches)+b*(.15+.85*patches);
+    vec3 hue=mix(vec3(1.,.53,.21),vec3(1.,.95,.78),smoothstep(-.27,.27,grain+.5*groups));
+    vec3 amber=vec3(1.,.452,.117);
+    float band=noiseAt(n*1.34+.534)+.19*grain;
+    float thread=exp(-band*band*870.)*smoothstep(-.06,.24,groups+.13*core);
+    vec3 emissive=hue*points.x*2.45+amber*(points.y*.76+.36*thread);
+    return emissive*intensity*smoothstep(.006,.075,density);
+ }
+
  vec3 paintLand(vec3 point,vec2 uv,vec3 n,vec3 toEye,vec3 light,float lod,float micro){
     vec4 value=textureLod(ground,uv,lod);
     float altitude=value.r*mountain;
@@ -2370,21 +2396,47 @@ function graphics(){
     vec3 col=mix(dryLand,vec3(.038,.47,.63)*(.065+.935*dusk)*occlude,river);
     if(sea>.001)col=mix(dryLand,seaSurface(n,toEye,light,uv,lod,value.g,occlude,shade,occ),sea);
     if(dusk<1.){
-       float district=textureLod(ground,uv,max(1.63,lod+.44)).a;
-       float halo=textureLod(ground,uv,max(3.2,lod+1.3)).a;
-       float lamps=value.a;
-       if(lamps>.004){
-          // Break the bright core into warm neighbourhoods and fine light points.
-          float block=noiseAt(4.1*n+.23);
-          float detail=1.-smoothstep(.00038,.0017,(distanceR-1.)/focus);
-          float pin=smoothstep(-.046,.35,block);
-          lamps*=mix(1.,.42+1.7*pin,detail);
+       // Distant lights use a continuous Earth-fixed layer so a tiny
+       // change of view cannot jump between relief samples or tree crowns.
+       float angular=652.*(distanceR-1.)/focus;
+       float farView=smoothstep(.12,.53,angular);
+       float along=dot(point,toEye);
+       float lift=sqrt(max(0.,along*along+1.009*1.009-dot(point,point)))-along;
+       vec3 site=normalize(point+toEye*lift*farView);
+       vec2 coords=atlas(site);
+       float texels=angular/(max(.30,length(site.xz))*max(.25,dot(site,toEye)));
+       float cityLod=max(0.,log2(max(.001,texels))+.23);
+       float lamps=textureLod(ground,coords,cityLod).a;
+       if(cityLod>.05){
+          // Integrate around the pixel instead of snapping to the
+          // nearest bright texel when a town is smaller than a pixel.
+          vec2 delta=vec2(.44,.88)*exp2(cityLod)/view.w;
+          vec2 tilt=delta*vec2(1.,-1.);
+          float spread=textureLod(ground,coords+delta,cityLod).a
+                      +textureLod(ground,coords-delta,cityLod).a
+                      +textureLod(ground,coords+tilt,cityLod).a
+                      +textureLod(ground,coords-tilt,cityLod).a;
+          lamps=mix(lamps,spread*.25,.78*smoothstep(.05,.72,cityLod));
        }
-       float bloom=textureLod(ground,uv,max(4.65,lod+2.)).a;
-       vec3 warm=vec3(1.,.507,.159)*(.78*district+.72*halo+.39*bloom);
+       float district=textureLod(ground,coords,max(1.6,cityLod+.45)).a;
+       float halo=textureLod(ground,coords,max(3.15,cityLod+1.)).a;
+       float bloom=textureLod(ground,coords,max(4.78,cityLod+1.85)).a;
+       float close=1.-smoothstep(.092,.51,texels);
+       vec3 gold=vec3(1.,.498,.138);
+       vec3 glow=gold*(1.04*district+1.05*halo+.57*bloom);
        vec3 core=mix(vec3(1.,.55,.18),vec3(1.,.876,.59),smoothstep(.2,.95,lamps));
-       col+=(warm+core*lamps*1.63)*(1.-dusk);
+       vec3 city=glow+core*lamps*(1.65+.80*smoothstep(.18,1.58,cityLod));
+       if(close>.001){
+          float local=textureLod(ground,coords,.68).a;
+          float density=.48*local+.31*district+.21*lamps;
+          vec3 windowGlow=gold*(.32*district+.22*halo+.165*bloom+.21*density);
+          if(density>.008&&sea<.999)
+             windowGlow+=neighbourhood(site,density,texels)*(1.-sea)*(1.-river);
+          city=mix(city,windowGlow,close);
+       }
+       col+=city*(1.-dusk);
     }
+
     return col;
  }
  // Vertical density in the curved cloud layer. The forecast footprint
@@ -2446,7 +2498,7 @@ function graphics(){
     vec3 night=vec3(.045,.089,.15)*(.58+.56*ambient+.26*bank.r);
     if(altitude<-.05){
        float city=textureLod(ground,uv,3.85).a;
-       night+=vec3(.70,.316,.082)*city*(1.-smoothstep(.23,.99,bank.r));
+       night+=vec3(1.,.49,.138)*city*(1.-smoothstep(.23,.99,bank.r));
     }
     if(flash.w>.001&&altitude<-.06){
        vec3 delta=n-flash.xyz;
@@ -2537,7 +2589,10 @@ function graphics(){
     vec3 center=normalize(foot+back*sqrt(max(0.,1.17-b2)));
     if(abs(dot(center,pole))<.786||dot(center,light)>.07)return vec3(0.);
     vec3 sum=vec3(0.);
-    float t=seaTime*.066;
+    // Slowly carry folds along the oval, separately from the camera.
+    float t=quality.z;
+    float angle=.009*t;
+    float c=cos(angle),s=sin(angle);
     for(int i=0;i<6;i++){
        float h=(float(i)+.5)/6.;
        float r=1.055+.052*h;
@@ -2545,12 +2600,14 @@ function graphics(){
        vec3 n=normalize(foot+back*chord);
        float axis=dot(n,pole);
        vec3 ring=normalize(n-pole*axis+vec3(.00001));
-       float slow=noiseAt(.041*ring+vec3(.001*t,axis*.28,.32));
-       float fold=noiseAt(.124*ring+vec3(.04,.009*t,.46));
-       float wave=sin(7.*ring.x+3.*ring.z+t*.51+3.*slow);
-       float band=abs(axis)-.924-.029*slow-.012*fold-.009*wave-.005*h;
+       vec3 drift=ring*c+cross(pole,ring)*s;
+       float slow=noiseAt(.041*drift+vec3(.00034*t,axis*.28,.32));
+       float fold=noiseAt(.124*drift+vec3(.04,.00073*t,.46));
+       float wave=sin(7.*drift.x+3.*drift.z+.118*t+3.*slow);
+       float ripple=sin(16.*ring.z-11.*ring.x-.21*t+fold*3.);
+       float band=abs(axis)-.924-.029*slow-.012*fold-.009*wave-.0034*ripple-.005*h;
        float veil=exp(-band*band*6100.)*.38+exp(-band*band*49000.)*.85;
-       float rays=noiseAt(.51*ring+.014*fold+vec3(.34,.003*t,.08));
+       float rays=noiseAt(.51*drift+.014*fold+vec3(.34,.0008*t,.08));
        float night=1.-smoothstep(-.4,-.035,dot(n,light));
        float layer=night*smoothstep(.0,.077,chord)*sin(pi*h)*(1.-.53*h);
        float folds=smoothstep(-.19,.24,slow+.45*fold+.147*wave)*(.82+.7*rays);
@@ -2672,7 +2729,7 @@ function graphics(){
           float limb=pow(1.-clamp(t,0.,1.),3.65);
           color=mix(color,aura,(.038+.20*lightSide)*limb);
           // Let luminous neighbourhoods read through the stylized canopy.
-          color+=result.rgb*(1.-day)*.72*smoothstep(.022,.24,result.r);
+          color=mix(color,result.rgb,(1.-day)*smoothstep(.006,.049,result.r));
           float alpha=tree.a+(1.-tree.a)*result.a;
           result=vec4((result.rgb*result.a*(1.-tree.a)+color*tree.a)/max(.001,alpha),alpha);
        }
@@ -3052,7 +3109,7 @@ function graphics(){
  // stays fixed in the weather field while the camera orbits.
  const flashLoc=loc('flash'),spreadLoc=loc('flashScale');
  let pulses=[];
- const quietMotion=matchMedia('(prefers-reduced-motion: reduce)');
+ const quietMotion=reducedMotion;
  let cells=null,nextPulse=2.3,startPulse=-10,strike=[0,0,0];
  function lightStorm(){
     let power=0;
@@ -3095,6 +3152,31 @@ function graphics(){
        }
     }
     gl.uniform4f(flashLoc,...strike,power);
+ }
+
+ // Bake a seamless field of randomly placed lamps once. The two
+ // channels separate the small bright cores from their softer halos.
+ const lights=create(9,'lamps');
+ {
+   const size=512,buf=new Uint8ClampedArray(2*size*size);
+   let state=319598;
+   const rand=()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296);
+   for(let i=0;i<2870;i++){
+     const x=rand()*size,y=rand()*size;
+     const power=.31+.68*rand()**2,area=.54+1.14*rand();
+     const range=Math.ceil(5*Math.sqrt(area));
+     for(let j=Math.floor(y)-range;j<=y+range;j++)
+       for(let k=Math.floor(x)-range;k<=x+range;k++){
+          const d=((k+.5-x)**2+(j+.5-y)**2)/area;
+          const id=2*((j&511)*size+(k&511));
+          buf[id]+=255*power*Math.exp(-d);
+          buf[id+1]+=116*power*Math.exp(-.093*d);
+       }
+   }
+   gl.texImage2D(T,0,gl.RG8,size,size,0,gl.RG,gl.UNSIGNED_BYTE,new Uint8Array(buf.buffer));
+   gl.texParameteri(T,gl.TEXTURE_WRAP_T,gl.REPEAT);
+   gl.texParameteri(T,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+   gl.generateMipmap(T);
  }
 
  const waterClock=loc('seaTime');
@@ -3150,7 +3232,7 @@ function graphics(){
      gl.uniform4f(lensLoc,sp.x*scale,canvas.height-sp.y*scale,shine,sp.px*scale);
      gl.uniformMatrix3fv(axesLoc,false,lunarAxes.map(a=>project(a,frame)).flat());
      gl.uniform3fv(lightLoc,project(lunarLight,frame));
-     gl.uniform1f(cloudLoc,cloudMix);gl.uniform3f(qualityLoc,cloudsReady?1:0,lunarOrbit?1:0,0);gl.uniform1f(waterClock,seaTime);if(!lunarOrbit)lightStorm();
+     gl.uniform1f(cloudLoc,cloudMix);gl.uniform3f(qualityLoc,cloudsReady?1:0,lunarOrbit?1:0,auroraTime);gl.uniform1f(waterClock,seaTime);if(!lunarOrbit)lightStorm();
      gl.drawArrays(gl.TRIANGLES,0,3)
    }
  };
@@ -3362,6 +3444,15 @@ function animate(now){
    }
  }else{
    if(playing)seaTime+=dt;
+   // A stationary camera can still watch the curtains. Limit redraws
+   // when paused and skip them for close-ups far from either pole.
+   if(gl&&!reducedMotion.matches){
+     auroraTime+=dt;
+     if(!playing&&!lunarOrbit&&mode!=='span'&&now-polarFrame>50&&
+        (zoom<1.55||Math.abs(frame[2][1])>.49)){
+        polarFrame=now;dirty=true;
+     }
+   }
    refreshClock();
    if(!points.size&&playing){
      if(Math.abs(vx)+Math.abs(vy)>.00005)orbit(vx*dt,vy*dt);
