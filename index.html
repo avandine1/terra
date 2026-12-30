@@ -502,8 +502,8 @@ body[data-visible] :is(#world,#sun,#moon,#lunar,#conditions,#hint,nav){animation
 <input type="range" id="cloudOpacity" min="0" max="100" value="96" style="width:100%;accent-color:#74ead3">
 <dl><dt>Forecast for</dt><dd id="validTime">Checking…</dd><dt>Model run</dt><dd id="runTime">—</dd><dt>GFS fields</dt><dd id="fieldNames">—</dd></dl>
 <button id="retry">Refresh forecast</button>
-<p>Each page load checks the <a href="https://registry.opendata.aws/noaa-gfs-bdp-pds/" target="_blank" rel="noopener">NOAA Global Forecast System</a> for the nearest forecast hour. Forecast cloud cover constrains where clusters appear. Cloud water influences thickness. Press C or select the cloud icon to uncover the terrain. Rounded forms and heights are illustrative.</p>
-<p>Sunlight follows the UTC clock. Land elevation and ocean depth come from <a href="https://www.generic-mapping-tools.org/remote-datasets/earth-relief.html" target="_blank" rel="noopener">SRTM15+ via GMT</a> and Natural Earth geography. Heights are exaggerated and the mix of broadleaf trees and pines is estimated from latitude, elevation and region. If the feed is unavailable, the globe uses the last successful forecast or a dated 0.75° NOAA snapshot.</p>
+<p>Each page load checks the <a href="https://registry.opendata.aws/noaa-gfs-bdp-pds/" target="_blank" rel="noopener">NOAA Global Forecast System</a> for the nearest forecast hour. Forecast cloud cover constrains where clusters appear. Cloud water influences thickness. Press C or select the cloud icon to uncover the terrain. Cloud shapes and heights are stylized. Auroras and lightning are simulated. City lights are drawn around population centres.</p>
+<p>Sunlight follows the UTC clock. Land elevation and ocean depth come from <a href="https://www.generic-mapping-tools.org/remote-datasets/earth-relief.html" target="_blank" rel="noopener">SRTM15+ via GMT</a> and Natural Earth geography. Peaks are smoothed and exaggerated. The mix of broadleaf trees and pines is estimated from latitude, elevation and region. If the feed is unavailable, the globe uses the last successful forecast or a dated 0.75° NOAA snapshot.</p>
 </section>
 <section id="spaceInfo">
 <h2>Moon from Earth</h2>
@@ -876,6 +876,42 @@ function sculpt(geo,deliver,dem) {
    return mix(mix(dem[t+l],dem[t+r],fx),mix(dem[t+3600+l],dem[t+3600+r],fx),fy)-72
  }
  function altitude(x,y){let v=max(0,level(x,y));return v*v/5.1984}
+ // Simplify the elevation field before scaling it. Preserve the high
+ // side of each patch so a narrow spine survives the smoothing passes.
+ const heightScale=.054,packing=.03113/heightScale;
+ function rangeField(){
+   const w=1800,h=900,src=new Float32Array(w*h),tmp=new Float32Array(w*h);
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=7200*y+2*x;
+      const a=max(0,dem[i]-72),b=max(0,dem[i+1]-72);
+      const c=max(0,dem[i+3600]-72),d=max(0,dem[i+3601]-72);
+      const summit=max(a,b,c,d);
+      src[w*y+x]=(.135*(a*a+b*b+c*c+d*d)+.46*summit*summit)/5.1984;
+   }
+   for(let pass=0;pass<2;pass++){
+      for(let y=0;y<h;y++){
+        const row=y*w,stretch=1/max(.30,sin(PI*(y+.5)/h));
+        const k=floor(stretch),blend=stretch-k;
+        for(let x=0;x<w;x++){
+          const left=(x+w-k)%w,right=(x+k)%w;
+          const edges=src[row+left]+src[row+right];
+          const next=src[row+(left+w-1)%w]+src[row+(right+1)%w];
+          tmp[row+x]=.50*src[row+x]+.25*mix(edges,next,blend);
+        }
+      }
+      for(let j=0;j<src.length;j++){
+        src[j]=.50*tmp[j]+.25*(tmp[max(0,j-w)]+tmp[min(src.length-1,j+w)]);
+      }
+   }
+   return src
+ }
+ const ranges=rangeField();
+ function rise(x,y){
+    const px=1800*x-.5,py=max(0,min(898.999,y*900-.5));
+    const a=floor(px),b=floor(py),i=(a+1800)%1800,j=(i+1)%1800,t=1800*b;
+    return mix(mix(ranges[t+i],ranges[t+j],px-a),mix(ranges[t+1800+i],ranges[t+1800+j],px-a),py-b);
+ }
+
  F=field(N,M,8,.61);G=field(N,M,8,.63);
  function bake(W){
    seed=634614;
@@ -898,6 +934,8 @@ function sculpt(geo,deliver,dem) {
          let core=shore[i]*shore[i+3]/65025,edge=soft[i]*soft[i+3]/65025;
          let land=smooth(.25,.82,.70*edge+.30*core);
          const depth=level(u,v);
+         const alpineLake=(1-land)*smooth(55,93,depth);
+         land+=alpineLake;
          if(land===0)ground[i+1]=min(255,max(0,-depth)*3.55);
          if(land===0&&phi<77)continue;
          let a=u*N,b=v*M,f=noise(F,a,b),g=noise(G,a,b);
@@ -907,15 +945,14 @@ function sculpt(geo,deliver,dem) {
          land=max(land,ice);
          const meters=max(0,depth)**2/5.1984;
          const africa=smooth(-26,-12,lon)*(1-smooth(41,56,lon))*smooth(-41,-29,lat)*(1-smooth(34,42,lat));
-         // Emphasize actual ridges, escarpments and rift floors relative to
-         // the surrounding plateau. Keep plateau interiors relatively quiet.
-         let dx=.00145/latScale,dy=.0029;
-         let nearby=.25*(altitude(u-dx,v)+altitude(u+dx,v)+altitude(u,v+dy)+altitude(u,v-dy));
-         let relief=Math.tanh((meters-nearby)/560);
-         let rock=smooth(360,3350,meters);
-         let peak=1-min(1,abs(noise(G,a*3.45+fine*3,b*3.45+g*5))*2.4);
-         let ridges=peak*peak*peak;
-         let upland=meters*.0182+11*smooth(50,1850,meters);
+         // Raise the range as a whole, then emphasize its crest relative
+         // to the surrounding plateau. The raw DEM still drives habitat.
+         const z=rise(u,v);
+         const dx=.0028/latScale,dy=.0056;
+         const nearby=.25*(rise(u-dx,v)+rise(u+dx,v)+rise(u,v+dy)+rise(u,v-dy));
+         const relief=Math.tanh((z-nearby)/960);
+         const rock=smooth(350,2550,z);
+         const upland=z*(.018+.022*smooth(280,1850,z))+13*smooth(120,1650,z);
          let sand=sample(desert,u*1024,v*512);
          let dune=0;
          if(sand>.03){
@@ -924,10 +961,11 @@ function sculpt(geo,deliver,dem) {
             const secondary=cos(a*.92-b*1.1+f*21+curl*14);
             dune=(.48+.34*wind+.15*secondary+.13*wind*wind)*sand*(2.6+3.1*africa)*smooth(-.18,.28,g+.48*f+.32*curl);
          }
-         let extra=africa*(14*smooth(110,1700,meters)+10*relief+5*rock);
-         let bump=rock*(35*ridges+12*rough)+relief*19;
-         let height=land*(72+f*7+g*6+fine*3.5+rough*1.7+upland+bump+extra+dune);
-         if(height>209)height=209+39*Math.tanh((height-209)/39);
+         const extra=africa*(16*smooth(110,1700,z)+10*relief+5*rock);
+         const bump=rock*(113*max(0,relief)+12*min(0,relief));
+         const plain=72+f*7+g*6+fine*3.5+rough*1.7;
+         let height=land*(mix(plain,72+f*3+g*3,rock)+upland+bump+extra+dune);
+         if(height>370)height=370+66*Math.tanh((height-370)/66);
          if(ice>.05)height=mix(height,lat>0?39:100,ice);
          const polarFade=smooth(75,89.9,phi);
          if(polarFade>0){
@@ -950,7 +988,7 @@ function sculpt(geo,deliver,dem) {
             const iceHeight=land*(70+.016*sheet+relief+smooth(800,2900,sheet)*4);
             height=mix(height,iceHeight,south);
          }
-         ground[i]=height;
+         ground[i]=height*packing;
 
          const belt=exp(-((phi-25)*(phi-25))/117);
          let aridity=.24+.27*belt+f*.30+g*.20+fine*.14;
@@ -966,12 +1004,13 @@ function sculpt(geo,deliver,dem) {
          const delta=region(31.08,30.93,1.5,1.28);
          aridity+=africa*(.28*region(42,6,17,18)+.23*region(34,-12,19,16)+.19*region(21,-22,9,12)+.16*region(2,11,27,5));
          aridity=mix(aridity,.19,.93*max(delta,wet));
-         let snow=max(ice,smooth(62,77,phi+g*9+f*4+fine*1.5),smooth(3940,5520,meters+(phi-42)*33+rough*565+ridges*820));
+         let snow=max(ice,smooth(62,77,phi+g*9+f*4+fine*1.5),smooth(4480,5960,z+(phi-42)*31+max(0,relief)*840));
          if(phi>80||lat< -61||lon> -64&&lon< -20&&lat>63&&meters>500)snow=1;
-         ground[i+1]=channel>.15&&land>.96?Math.round(30*(1-channel)):mix(32+176*sat(aridity),255,snow);
-         if(channel<.15&&land>.93&&snow<.14&&phi<68&&meters<2800&&aridity<.62&&meters<2800-550*africa*rock){
+         ground[i+1]=alpineLake>.4?18:channel>.15&&land>.96?Math.round(30*(1-channel)):mix(32+176*sat(aridity),255,snow);
+         if(alpineLake<.04&&channel<.15&&land>.93&&snow<.14&&phi<68&&meters<2800&&aridity<.62&&meters<2800-550*africa*rock){
            let lush=smooth(-.18,.22,.04+f*.42-g*.38+fine*.5+rough*.30+(.31-aridity)*.74);
-           if(random()<min(.36,.092*lush*latScale/(S*S))*(1-smooth(.33,.62,aridity)))crowns.push(x,y)
+           const stand=smooth(-.13,.31,noise(G,a*1.55,b*1.55)+.21*f);
+           if(random()<min(.46,.079*(.038+stand)*lush*latScale/(S*S))*(1-smooth(.33,.62,aridity)))crowns.push(x,y)
          }
       }
    }
@@ -1014,42 +1053,69 @@ function sculpt(geo,deliver,dem) {
 
    for(let j=0;j<crowns.length;j+=2){
       const x=crowns[j],y=crowns[j+1],i=y*W+x;
+      // Retain a mix of young trees, mature crowns and a few extra-large
+      // specimens. Allow enough room for both neighbours' crown radii.
       const turn=random()*2*PI,size=random(),hue=random(),slim=random();
-      if(occupied[i]||ground[4*i]<59)continue;
+      if(ground[4*i]<59*packing)continue;
       const lon=((x+.5)/W-.5)*2*PI,lat=(.5-(y+.5)/H)*PI;
-      const cy=1/max(.29,cos(lat)),base=ground[4*i];
-      const height=(.0081+.0068*size)*(1-.16*smooth(104,158,base));
-      const width=height*(.36+.125*slim);
-      const tint=sat(.18+.64*hue+.12*cos(lat*3)-.08*smooth(90,158,base));
+      const cy=1/max(.29,cos(lat)),base=ground[4*i]/packing;
       const pine=pineAt(x,y);
-      const treeHeight=pine?height*1.36:height;
-      const radius=pine?width*.94:width;
+      const age=size<.22 ? .006+.005*size/.22 :
+                size<.67 ? .014+.007*(size-.22)/.45 : .023+.007*(size-.67)/.33;
+      const height=age*(1-.28*smooth(103,200,base));
+      const width=height*(.482+.14*slim);
+      const treeHeight=pine?height*1.16:height;
+      const radius=pine?width*.75:width;
+      const r=radius*W/(2*PI),clearance=.85*r+.00105*W/(2*PI);
+      if(occupied[i]+clearance*8>255)continue;
+      const tint=sat(.22+.45*hue+.09*cos(lat*3)-.08*smooth(90,158,base));
       const color=pine ? .055+.36*hue : tint;
       const instances=pine?pines:trees;
       instances.push(sin(lon)*cos(lat),sin(lat),cos(lon)*cos(lat),
                      1+base*(.03113/255),radius,treeHeight,color,turn+.02);
-      // A soft root shadow and a separate, tapered proxy for sunlight.
-      // Neither modifies the elevation of the underlying land.
-      const r=width*W/(2*PI),space=max(.92,r*1.94),pad=max(1.6,r*1.28*radius/width);
-      const span=Math.ceil(pad),wide=Math.ceil(pad*cy);
+      const pad=max(1.25,r*1.28),reach=clearance+.019*W/(2*PI);
+      const span=Math.ceil(reach),wide=Math.ceil(reach*cy);
       for(let b=-span;b<=span;b++)for(let a=-wide;a<=wide;a++){
          const d=sqrt((a/cy)**2+b*b),k=(y+b)*W+((x+a+W)%W);
-         if(d<space)occupied[k]=1;
-         if(d>=pad||ground[k*4]<57||ground[k*4+1]<30)continue;
-         const shade=(1-d/pad)*treeHeight/.022;
+         if(d<reach)occupied[k]=max(occupied[k],min(255,Math.round(255+8*(clearance-d))));
+         if(d>=pad||ground[k*4]<57*packing||ground[k*4+1]<30)continue;
+         const shade=(1-d/pad)*min(.98,treeHeight/.022);
          ground[k*4+2]=max(ground[k*4+2],255*shade);
       }
    }
 
+   // Real population centres anchor a compact core and several strings
+   // of smaller suburban lights. Keep individual emitters on dry land.
    const towns=geo.towns;
+   seed=157906;
    for(let i=0;i<towns.length;i+=3){
-     let x0=(towns[i]+18000)*W/36000,y0=(9000-towns[i+1])*W/36000,size=towns[i+2],radius=S*(.9+size*.027);
-     for(let j=0;j<3+size*S*S*.85;j++){
-       let a=random()*6.283,r=radius*random()**2*(1.25+random()*2);
-       let x=floor(x0+cos(a)*r),y=floor(y0+sin(a)*r),k=4*(y*W+x);
-       if(ground[k]>43)ground[k+3]+=60+random()*150
+     const x0=(towns[i]+18000)*W/36000,y0=(9000-towns[i+1])*W/36000;
+     const size=towns[i+2],radius=S*(.47+.36*sqrt(size));
+     const stretch=1/max(.38,sin(PI*y0/H));
+     function lamp(x,y,intensity){
+       const k=4*(floor(y)*W+(floor(x)+W)%W);
+       if(ground[k]>43*packing&&ground[k+1]>28)
+          ground[k+3]=max(ground[k+3],intensity);
      }
+     const angle=2*PI*random(),routes=2+floor(random()*3+sqrt(size)*.16);
+     for(let j=0;j<routes;j++){
+        const a=angle+j*2*PI/routes+random()*.73;
+        const len=radius*(.72+random()*1.53),bend=random()-.5;
+        const count=Math.ceil(len*(1.5+random()*1.5));
+        for(let k=0;k<count;k++){
+           const t=(k+random())/count,r=t*len;
+           const dir=a+bend*sin(4*t),w=radius*(.315-.22*t);
+           lamp(x0+stretch*(cos(dir)*r+(random()-.5)*w),y0+sin(dir)*r+(random()-.5)*w,
+                (78+random()*172)*(1-.51*t));
+        }
+     }
+     for(let k=0;k<2+size*S*S*.41;k++){
+        const a=random()*6.283,r=radius*random()**1.6*(.72+random());
+        lamp(x0+stretch*cos(a)*r,y0+sin(a)*r,86+random()*155);
+     }
+     lamp(x0,y0,255);
    }
+
    deliver({ground,W,trees:new Float32Array(trees),pines:new Float32Array(pines)})
  }
  bake(1024);bake(4096);
@@ -2011,10 +2077,11 @@ function graphics(){
  }
 
  const float tau=6.2831853;
- const float mountain=.03113;
+ const float mountain=.054;
  const float bottom=.0318;
  const float depthCloud=.0365;
  uniform float seaTime;
+ uniform vec4 flash;
  vec3 earth(vec3 p){return worldPoint(camera*p);}
  vec2 atlas(vec3 p){
     return vec2(.5+atan(p.x,p.z)/tau,.5-asin(clamp(p.y,-1.,1.))/pi);
@@ -2043,9 +2110,9 @@ function graphics(){
     bool pole=abs(a.y-.5)>.443;
     vec2 bow=offsetUV(a,atlas(normalize(foot+.5*(start+end)*back)))-delta*.5;
     float span=end-start;
-    float steps=clamp(9.+abs(span)*121.,10.,38.);
+    float steps=clamp(9.+abs(span)*121.,10.,43.);
     float last=0.;
-    for(int i=1;i<=39;i++){
+    for(int i=1;i<=44;i++){
        float f=min(1.,float(i)/steps),t=start+span*f;
        uv=a+delta*f+4.*bow*f*(1.-f);
        if(pole)uv=atlas(normalize(foot+t*back));
@@ -2076,7 +2143,7 @@ function graphics(){
        float stride=.0025*exp2(float(j)*.93);
        vec3 p=pos+stride*light;
        vec3 relief=textureLod(ground,atlas(normalize(p)),max(lod,float(j)*.59)).rgb;
-       float h=relief.r*mountain+relief.b*.011;
+       float h=relief.r*mountain+relief.b*.016;
        occ=max(occ,(h-(length(p)-1.)) /stride);
     }
     return 1.-.49*smoothstep(.008,.71,occ);
@@ -2152,13 +2219,22 @@ function graphics(){
     deep=mix(deep,vec3(.77,.995,.956),foam*(.49+.31*waves));
     deep*=.64+.43*sqrt(up);
     vec3 sky=mix(vec3(.095,.412,.64),vec3(.51,.89,.972),sqrt(up));
-    deep=mix(deep,sky,.055+.62*fresnel);
+    // Glossy blue grazing reflections and faint, soft cloud reflections.
+    vec3 bounce=reflect(-eye,N);
+    if(quality.x>.5&&cloudOpacity>.001&&sunlight>.001){
+       float h=dot(n,bounce);
+       float reach=sqrt(h*h+.101)-h;
+       vec2 mirror=atlas(normalize(n+reach*bounce));
+       float bankLight=textureLod(clouds,mirror,max(3.45,lod+1.)).r;
+       sky=mix(sky,vec3(.93,.98,1.),bankLight*cloudOpacity*.83);
+    }
+    deep=mix(deep,sky,.107+.77*fresnel);
     vec3 halfDir=normalize(eye+light);
     float spec=max(0.,dot(N,halfDir));
     float sheen=max(.0,dot(n,halfDir));
     vec3 sunColor=mix(vec3(1.,.58,.26),vec3(1.,.97,.84),smoothstep(.02,.52,elev));
-    float reflection=.21*pow(sheen,19.)+.37*pow(spec,110.)+.85*pow(spec,530.);
-    deep+=sunColor*reflection*sunlight/(1.+.49*reflection);
+    float reflection=.26*pow(sheen,22.)+.64*pow(spec,96.)+1.55*pow(spec,470.);
+    deep+=sunColor*reflection*sunlight/(1.+.35*reflection);
     deep*=mix(.32,1.,shade)*cloud*mix(.41,1.,ao);
     return deep*mix(vec3(.045,.071,.117),vec3(1.),smoothstep(-.24,.20,elev));
  }
@@ -2169,7 +2245,9 @@ function graphics(){
     float altitude=value.r*mountain;
     float forest=value.b,dry=value.g;
     float latitude=abs(n.y);
-    vec3 normal=terrainNormal(ground,n,uv,lod,mountain*.77);
+    float high=smoothstep(.011,.024,altitude);
+    vec3 normal=terrainNormal(ground,n,uv,max(lod,.86*high),mountain*mix(.77,.71,high));
+    micro*=1.-.93*high;
     float iceSheet=smoothstep(.857,.91,-n.y)*smoothstep(.84,.97,dry);
     if(iceSheet>.01){
        // Wider derivative samples on gently sloping ice suppress elevation steps.
@@ -2178,7 +2256,7 @@ function graphics(){
        normal=normalize(mix(normal,soft,iceSheet));
     }
     micro*=1.-.82*iceSheet;
-    float rock=smoothstep(.0125,.0205,altitude-.005*forest);
+    float rock=smoothstep(.014,.027,altitude-.005*forest);
     float eye=max(0.,dot(n,toEye));
     float elev=dot(n,light);
     float day=smoothstep(-.19,.17,elev);
@@ -2188,14 +2266,14 @@ function graphics(){
     float g=noiseAt(n*3.);
     float sand=smoothstep(.38,.775,dry+.037*g);
     float canopy=smoothstep(.01,.54,forest);
-    float snow=max(smoothstep(.88,.975,dry),smoothstep(.026,.030,altitude+latitude*.0006+g*.0016))*(1.-canopy);
+    float snow=max(smoothstep(.88,.975,dry),smoothstep(.033,.040,altitude+latitude*.0032+g*.00044))*(1.-canopy);
     float grainA=noiseAt(11.*n+g*.009);
     float fleck=noiseAt(30.*n+grainA*.004);
     float tiny=noiseAt(93.*n+fleck*.007);
     vec3 grass=mix(vec3(0.2235,0.5922,0.2510),vec3(0.6627,0.8471,0.3686),smoothstep(.135,.53,dry+.18*g));
     grass=mix(grass,vec3(0.9373,0.8275,0.5922),sand);
     grass=mix(grass,vec3(0.7882,0.9020,0.5137),(1.-smoothstep(.007,.010,altitude))*.57);
-    vec3 ridge=mix(vec3(0.4824,0.5569,0.3765),vec3(0.5843,0.5569,0.4706),rock);
+    vec3 ridge=mix(vec3(.482,.557,.376),vec3(.562,.529,.478),rock);
     vec3 ochre=mix(vec3(.955,.80,.51),vec3(.79,.50,.27),smoothstep(.011,.018,altitude+.0011*g));
     grass=mix(grass,ochre,.75*sand);
     vec3 green=mix(grass,ridge,rock*(1.-.36*sand));
@@ -2226,14 +2304,15 @@ function graphics(){
     float occ=clamp(1.-(textureLod(ground,uv,max(lod+1.,2.7)).r-value.r)*1.63,.41,1.);
     float sparkle=dot(normal,halfV);
     if(micro>.001){
-       float amount=micro*(.07+.16*canopy+.11*rock);
+       float amount=micro*(.07+.13*canopy+.022*rock);
        vec3 detail=vec3(fleck,tiny,grainA);
        normal=normalize(normal+amount*detail);
        green*=1.+micro*(.12*grainA+.075*fleck+.06*tiny)+canopy*micro*.22*fleck;
     }
     float key=max(0.,dot(normal,light));
     float bounce=max(0.,dot(normal,toEye));
-    float lambert=.66*key+.076*bounce;
+    float planes=.20*smoothstep(.12,.24,key)+.32*smoothstep(.39,.56,key)+.48*smoothstep(.64,.92,key);
+    float lambert=.66*mix(key,planes,.31*high)+.076*bounce;
     vec3 ambient=mix(vec3(.20,.29,.39),vec3(.36,.41,.44),.5+.5*normal.y);
     vec3 fill=ambient*(.08+.82*day);
     vec3 sunTint=mix(vec3(1.3,.79,.47),vec3(1.08,1.,.87),smoothstep(.0,.45,elev));
@@ -2243,8 +2322,21 @@ function graphics(){
     float river=(1.-smoothstep(.05,.135,dry))*smoothstep(.004,.007,altitude);
     vec3 col=mix(dryLand,vec3(.038,.47,.63)*(.065+.935*dusk)*occlude,river);
     if(sea>.001)col=mix(dryLand,seaSurface(n,toEye,light,uv,lod,value.g,occlude,shade,occ),sea);
-    float lights=value.a+textureLod(ground,uv,max(lod,2.9)).a*.91;
-    col+=vec3(1.,.64,.27)*lights*2.25*(1.-dusk);
+    if(dusk<1.){
+       float district=textureLod(ground,uv,max(1.63,lod+.44)).a;
+       float halo=textureLod(ground,uv,max(3.2,lod+1.3)).a;
+       float lamps=value.a;
+       if(lamps>.004){
+          // Break the bright core into warm neighbourhoods and fine light points.
+          float block=noiseAt(4.1*n+.23);
+          float detail=1.-smoothstep(.00038,.0017,(distanceR-1.)/focus);
+          float pin=smoothstep(-.046,.35,block);
+          lamps*=mix(1.,.42+1.7*pin,detail);
+       }
+       vec3 warm=vec3(1.,.478,.119)*(.59*district+.40*halo);
+       vec3 core=mix(vec3(1.,.55,.18),vec3(1.,.876,.59),smoothstep(.2,.95,lamps));
+       col+=(warm+core*lamps*1.63)*(1.-dusk);
+    }
     return col;
  }
  // Vertical density in the curved cloud layer. The forecast footprint
@@ -2303,7 +2395,13 @@ function graphics(){
     color*=1.-.064*valley-.085*under;
     float rim=pow(1.-facing,3.)*trans;
     color+=sunlit*(.092*rim+.05*(1.-mass)*trans);
-    vec3 night=vec3(.028,.071,.123)*(.58+.56*ambient+.26*bank.r);
+    vec3 night=vec3(.045,.089,.15)*(.58+.56*ambient+.26*bank.r);
+    if(flash.w>.001&&altitude<-.06){
+       vec3 delta=n-flash.xyz;
+       float d=dot(delta,delta);
+       float energy=(.96*exp(-d*1220.)+.41*exp(-d*242.))*flash.w;
+       night+=vec3(.62,.82,1.)*energy*smoothstep(.1,.62,bank.r)*(.73+bank.g*.36);
+    }
     color=mix(night,color,skyLight);
     color=mix(color,vec3(.57,.84,.97),.21*pow(1.-clamp(dot(n,toEye),0.,1.),4.)*skyLight);
     float alpha=cloudOpacity*smoothstep(.006,.15,bank.r)*min(1.,.28*bank.g+.80*mass+.09*bank.r);
@@ -2379,6 +2477,36 @@ function graphics(){
  }
 
 
+ // Sample a luminous curtain at rising altitudes above each magnetic
+ // oval. Earth-fixed coordinates keep the folds aligned through an orbit.
+ vec3 aurora(vec3 foot,vec3 back,float b2,vec3 light){
+    if(b2>1.23)return vec3(0.);
+    const vec3 pole=vec3(-.152,.987,.049);
+    vec3 center=normalize(foot+back*sqrt(max(0.,1.17-b2)));
+    if(abs(dot(center,pole))<.786||dot(center,light)>.07)return vec3(0.);
+    vec3 sum=vec3(0.);
+    float t=seaTime*.066;
+    for(int i=0;i<6;i++){
+       float h=(float(i)+.5)/6.;
+       float r=1.055+.052*h;
+       float chord=sqrt(max(.0,r*r-b2));
+       vec3 n=normalize(foot+back*chord);
+       float axis=dot(n,pole);
+       vec3 ring=normalize(n-pole*axis+vec3(.00001));
+       float slow=noiseAt(.041*ring+vec3(.001*t,axis*.28,.32));
+       float fold=noiseAt(.124*ring+vec3(.04,.009*t,.46));
+       float wave=sin(7.*ring.x+3.*ring.z+t*.51+3.*slow);
+       float band=abs(axis)-.924-.029*slow-.012*fold-.009*wave-.005*h;
+       float veil=exp(-band*band*6100.)*.38+exp(-band*band*49000.)*.85;
+       float rays=noiseAt(.51*ring+.014*fold+vec3(.34,.003*t,.08));
+       float night=1.-smoothstep(-.4,-.035,dot(n,light));
+       float layer=night*smoothstep(.0,.077,chord)*sin(pi*h)*(1.-.53*h);
+       float folds=smoothstep(-.19,.24,slow+.45*fold+.147*wave)*(.82+.7*rays);
+       sum+=mix(vec3(.095,1.,.56),vec3(.06,.64,1.),h*h)*veil*layer*folds;
+    }
+    return sum*.123;
+ }
+
  vec4 scene(){
     vec2 p=(gl_FragCoord.xy-view.xy)/view.z;
     float d2=dot(p,p),d=sqrt(d2);
@@ -2399,7 +2527,7 @@ function graphics(){
     float cloudLod=clamp(log2(4096.*pixelFootprint/tau)-.48,0.,3.5);
     vec2 uv=vec2(.5),bankUV=vec2(.5);
     float groundT=-1.,bankT=-1.;
-    if(b2<1.064){
+    if(b2<(1.+mountain)*(1.+mountain)){
        groundT=reliefHit(ground,foot,back,b2,1.,mountain,terrainLod,uv);
        if(groundT<0.&&b2<1.){
           groundT=chord;uv=atlas(normalize(foot+back*chord));
@@ -2433,7 +2561,7 @@ function graphics(){
     float gap=max(0.,d-1.);
     vec3 aura=mix(vec3(0.0902,0.5529,0.8549),vec3(0.5294,0.9882,1.0000),exp(-gap*46.));
     aura=mix(aura,vec3(1.0000,0.8353,0.5373),.91*dusk);
-    float strength=(1.-smoothstep(1.28,1.72,b2))*(.21+.79*lightSide)*(.66*exp(-gap*40.)+.36*exp(-gap*16.)+.155*exp(-gap*7.5));
+    float strength=(1.-smoothstep(1.28,1.72,b2))*(.19+.81*lightSide)*(.46*exp(-gap*48.)+.22*exp(-gap*21.)+.084*exp(-gap*9.));
     float a=sky.a+(1.-sky.a)*min(.96,strength);
     vec4 result=vec4((sky.rgb*sky.a*(1.-min(.96,strength))+aura*strength)/max(.0001,a),a);
     if(groundT>=0.){
@@ -2441,15 +2569,15 @@ function graphics(){
        vec3 n=normalize(point);
        vec3 col=paintLand(point,uv,n,back,light,terrainLod,micro);
        float limb=1.-clamp(dot(n,back),0.,1.);
-       col=mix(col,aura,(.09+.5*lightSide)*pow(limb,3.75));
-       col+=aura*(.12+.27*lightSide)*pow(limb,10.);
+       col=mix(col,aura,(.052+.312*lightSide)*pow(limb,3.75));
+       col+=aura*(.065+.16*lightSide)*pow(limb,10.);
        result=vec4(col,1.);
     }
     vec4 tree=texelFetch(treetops,ivec2(gl_FragCoord.xy),0);
     if(tree.a>.001){
        vec3 data=tree.rgb/tree.a;
        bool beyond=data.z>.50;
-       float treeR=1.+(data.z-(beyond?.505:0.))/11.6;
+       float treeR=1.+(data.z-(beyond?.505:0.))/8.1;
        if(groundT<0.||(!beyond&&treeR*treeR>b2+groundT*groundT)){
           float t=sqrt(max(0.,treeR*treeR-b2))*(beyond?-1.:1.);
           vec3 p=foot+back*t,n=normalize(p);
@@ -2457,8 +2585,8 @@ function graphics(){
           float day=smoothstep(-.20,.17,elev);
           float shade=onCloud(p,light,cloudLod);
           float tint=clamp((data.r-.19)/.81,0.,1.);
-          vec3 foliage=mix(vec3(.04,.355,.175),vec3(.31,.675,.182),smoothstep(.06,.69,tint));
-          foliage=mix(foliage,vec3(.66,.84,.214),smoothstep(.58,1.,tint));
+          vec3 foliage=mix(vec3(.053,.305,.13),vec3(.245,.567,.113),smoothstep(.06,.69,tint));
+          foliage=mix(foliage,vec3(.57,.76,.151),smoothstep(.58,1.,tint));
           vec3 paint=data.r<.11?vec3(.52,.274,.114):foliage;
           float glow=data.g/.78;
           paint+=max(0.,glow-.73)*vec3(.27,.22,.031);
@@ -2466,6 +2594,8 @@ function graphics(){
           vec3 color=paint*glow*mix(vec3(.045,.081,.13),sunny*shade,day);
           float limb=pow(1.-clamp(t,0.,1.),3.65);
           color=mix(color,aura,(.038+.20*lightSide)*limb);
+          // Let luminous neighbourhoods read through the stylized canopy.
+          color+=result.rgb*(1.-day)*.72*smoothstep(.022,.24,result.r);
           float alpha=tree.a+(1.-tree.a)*result.a;
           result=vec4((result.rgb*result.a*(1.-tree.a)+color*tree.a)/max(.001,alpha),alpha);
        }
@@ -2484,6 +2614,11 @@ function graphics(){
        }
        float alpha=puff.a+(1.-puff.a)*result.a;
        result=vec4((result.rgb*result.a*(1.-puff.a)+puff.rgb*puff.a)/max(.001,alpha),alpha);
+    }
+    vec3 polar=aurora(foot,back,b2,light);
+    if(polar.g>.0001){
+       float alpha=result.a+(1.-result.a)*min(1.,polar.g);
+       result=vec4((result.rgb*result.a+polar)/alpha,alpha);
     }
     if(length(moonCentre)<distanceR)result=mix(result,moon,moon.a);
     return result;
@@ -2529,11 +2664,13 @@ function graphics(){
    layout(location=0) in vec4 vertex;
    layout(location=1) in vec4 root;
    layout(location=2) in vec4 shape;
+   layout(location=3) in vec4 leafAxis;
    uniform mat3 camera;
    uniform float rotation,distanceR,focus;
    uniform vec2 center,screen;
    out vec3 point;
    out vec2 pigment;
+   out vec3 leafNormal;
    void main(){
      vec3 n=root.xyz;
      vec3 e=normalize(vec3(n.z,0.,-n.x)),v=cross(n,e);
@@ -2545,12 +2682,15 @@ function graphics(){
      // Every trunk grows straight out of the sphere. The crown rotates
      // with the ground, so the overhead view never depends on camera tilt.
      vec2 branch=vertex.xy*vec2(1.+.085*sin(3.*a),.97+.10*cos(2.*a));
-     point=base+viewRotation*(n*(shape.y*vertex.z)+shape.x*(x*branch.x+y*branch.y));
+     float offset=leafAxis.w>0.?sin(leafAxis.w+3.*a):0.;
+     branch*=1.+.149*offset;
+     point=base+viewRotation*(n*(shape.y*(vertex.z+.082*offset))+shape.x*(x*branch.x+y*branch.y));
+     leafNormal=viewRotation*(x*leafAxis.x+y*leafAxis.y+n*leafAxis.z);
      float z=distanceR-point.z;
      vec2 clip=(center*2./screen-1.)*z+2.*focus*point.xy/screen;
-     float nearZ=distanceR-1.048,farZ=distanceR+.53;
+     float nearZ=distanceR-1.065,farZ=distanceR+.53;
      gl_Position=vec4(clip,((farZ+nearZ)*z-2.*farZ*nearZ)/(farZ-nearZ),z);
-     pigment=vec2(vertex.w<0. ? 0. : .19+.81*shape.z,abs(vertex.w));
+     pigment=vec2(vertex.w<0. ? 0. : .19+.81*shape.z+.085*offset,abs(vertex.w));
    }`;
    const fs=`#version 300 es
    precision highp float;
@@ -2558,18 +2698,20 @@ function graphics(){
    uniform float distanceR;
    in vec3 point;
    in vec2 pigment;
+   in vec3 leafNormal;
    out vec4 layer;
    void main(){
-     vec3 normal=normalize(cross(dFdx(point),dFdy(point)));
+     vec3 facet=normalize(cross(dFdx(point),dFdy(point)));
+     vec3 normal=normalize(.32*facet+leafNormal);
      vec3 eye=normalize(vec3(0.,0.,distanceR)-point);
      float front=dot(point,eye);
      if(front<0.&&length(cross(point,eye))<1.)discard;
      float key=clamp(.16+.84*dot(normal,sunlight),0.,1.);
-     float fill=.42+.086*dot(normal,normalize(point));
+     float fill=.465+.086*dot(normal,normalize(point));
      float lighting=pigment.y*(fill+.64*key);
      // Store radial elevation for the terrain depth comparison. A second
      // interval distinguishes branches beyond the tangent against the sky.
-     float radial=clamp((length(point)-1.)*11.6,0.,.49);
+     float radial=clamp((length(point)-1.)*8.1,0.,.49);
      layer=vec4(pigment.x,lighting*.78,radial+(front<0.?.505:0.),1.);
    }`;
    const pipeline=gl.createProgram();
@@ -2585,7 +2727,7 @@ function graphics(){
    for(const name of ['camera','rotation','distanceR','focus','center','screen','sunlight'])uniforms[name]=gl.getUniformLocation(pipeline,name);
    const vao=gl.createVertexArray(),model=[],faces=[];
    gl.bindVertexArray(vao);
-   function add(x,y,z,tone){model.push(x,y,z,tone);return model.length/4-1}
+   function add(x,y,z,tone,a=0,b=0,c=0,phase=0){model.push(x,y,z,tone,a,b,c,phase);return model.length/8-1}
    function ring(sides,r,z,tone,angle){
       const ids=[];
       for(let i=0;i<sides;i++){
@@ -2598,28 +2740,38 @@ function graphics(){
    for(let i=0;i<5;i++){
       let j=(i+1)%5;faces.push(base[i],base[j],neck[i],neck[i],base[j],neck[j]);
    }
-   // A rounded, uneven canopy with an upper crown and four lower boughs.
-   // Offset the rings so the outline reads as overlapping leaves from orbit.
+   // Cluster rounded leaf masses around a taller central leader. Local
+   // ellipsoid normals keep each clump soft without subdividing the mesh.
    function bough(x,y,z,r,h,tone,angle){
       const lower=[],upper=[],sides=7;
+      function leaf(a,b,c,t){
+         return add(x+r*a,y+r*b,z+h*c,tone*t,a,b,c*r/(h*2),angle*13);
+      }
       for(let i=0;i<sides;i++){
          const a=angle+i*Math.PI*2/sides;
-         const lobe=1+.065*Math.sin(a*3.0+z*14.);
-         lower.push(add(x+r*lobe*Math.cos(a),y+r*lobe*Math.sin(a),z-h*.14,tone*.81));
-         upper.push(add(x+r*.74*Math.cos(a+.39),y+r*.74*Math.sin(a+.39),z+h*(.62+.081*Math.sin(3.*a)),tone*1.03));
+         const lobe=1+.085*Math.sin(a*3+z*17);
+         lower.push(leaf(lobe*Math.cos(a),lobe*Math.sin(a),-.14,.83));
+         upper.push(leaf(.76*Math.cos(a+.39),.76*Math.sin(a+.39),.63+.11*Math.sin(3*a),1.03));
       }
-      const tip=add(x+r*.08,y-r*.11,z+h,tone*1.21);
-      const bottom=add(x,y,z-h,tone*.55);
+      const tip=leaf(.08,-.11,1,1.16),bottom=leaf(0,0,-1,.52);
       for(let i=0;i<sides;i++){
          const j=(i+1)%sides;
          faces.push(lower[j],lower[i],bottom,lower[i],lower[j],upper[i],upper[i],lower[j],upper[j],upper[i],upper[j],tip);
       }
    }
-   bough(-.415,-.279,.58,.57,.26,.88,.32);
-   bough(.334,-.375,.616,.59,.272,.97,.84);
-   bough(.442,.263,.555,.576,.26,.86,.07);
-   bough(-.278,.4,.641,.598,.271,.92,.68);
-   bough(-.04,.012,.738,.77,.266,1.032,.52);
+   bough(-.56,-.32,.55,.475,.23,.87,.32);
+   bough(.02,-.62,.578,.47,.238,1.01,.84);
+   bough(.54,-.34,.53,.44,.241,.86,.07);
+   bough(.61,.21,.61,.483,.242,.96,.68);
+   bough(.06,.60,.526,.556,.246,.87,.52);
+   bough(-.52,.33,.605,.462,.224,.94,.16);
+   bough(-.27,-.17,.741,.50,.235,1.02,.1);
+   bough(.24,-.17,.699,.424,.215,.92,.46);
+   bough(.02,.253,.793,.445,.21,1.05,.8);
+
+   bough(.28,-.674,.72,.237,.13,1.1,.51);
+   bough(-.66,.064,.67,.257,.15,.95,.21);
+   bough(.444,.478,.71,.31,.17,1.04,.65);
    // Reuse the same trunk, radial frame and depth pass for both species.
    const broadCount=faces.length;
    faces.push(...faces.slice(0,30));
@@ -2659,7 +2811,7 @@ function graphics(){
    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(faces),gl.STATIC_DRAW);
    function batch(array,offset,length){
      gl.bindVertexArray(array);
-     gl.bindBuffer(gl.ARRAY_BUFFER,mesh);attr(0,16,0,0);
+     gl.bindBuffer(gl.ARRAY_BUFFER,mesh);attr(0,32,0,0);attr(3,32,16,0);
      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices);
      const instances=vertexBuffer();attr(1,32,0,1);attr(2,32,16,1);
      gl.bindVertexArray(null);
@@ -2739,6 +2891,39 @@ function graphics(){
  for(let i=0;i<data.length;i++){seed=Math.imul(seed,1664525)+1013904223|0;data[i]=seed>>>24}
  gl.texImage3D(gl.TEXTURE_3D,0,gl.R8,96,96,96,0,gl.RED,gl.UNSIGNED_BYTE,data);
  gl.generateMipmap(gl.TEXTURE_3D);gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+ // Pick deep cloud banks only when a new event is due. The flash
+ // stays fixed in the weather field while the camera orbits.
+ const flashLoc=loc('flash');
+ const quietMotion=matchMedia('(prefers-reduced-motion: reduce)');
+ let cells=null,nextPulse=2.3,startPulse=-10,strike=[0,0,0];
+ function lightStorm(){
+    let power=0;
+    if(cells&&cloudMix>0&&playing&&!quietMotion.matches){
+       if(seaTime>=nextPulse){
+          nextPulse=seaTime+3.1+3.9*Math.random();
+          const c=Math.cos(earthAngle),s=Math.sin(earthAngle);
+          const fixed=([x,y,z])=>[x*c+z*s,y,z*c-x*s];
+          const sun=fixed(solar),eye=fixed(frame[2]);
+          for(let i=0;i<220;i++){
+             const x=Math.floor(Math.random()*4096),y=420+Math.floor(Math.random()*1208);
+             const k=2*(y*4096+x);
+             if(cells[k]<148||cells[k+1]<184)continue;
+             const lon=((x+.5)/4096-.5)*2*Math.PI,lat=(.5-(y+.5)/2048)*Math.PI;
+             const n=[Math.sin(lon)*Math.cos(lat),Math.sin(lat),Math.cos(lon)*Math.cos(lat)];
+             if(dot(n,sun)>-.18||dot(n,eye)<1.048/observer+.042)continue;
+             const z=observer-1.049*dot(n,eye);
+             const dx=focal*1.049*dot(n,fixed(frame[0]))/z;
+             const dy=focal*1.049*dot(n,fixed(frame[1]))/z;
+             if(Math.abs(originX+dx-width*.5)>.48*width||Math.abs(originY-dy-height*.5)>.47*height)continue;
+             strike=n;startPulse=seaTime;break;
+          }
+       }
+       const age=seaTime-startPulse;
+       if(age<.62)power=.87*Math.exp(-((age-.068)**2)/.0026)+.53*Math.exp(-((age-.226)**2)/.0071);
+    }
+    gl.uniform4f(flashLoc,...strike,power);
+ }
+
  const waterClock=loc('seaTime');
  const terrain=create(0,'ground'),cloudAtlas=create(1,'clouds');
  gl.texImage2D(T,0,gl.RG8,1,1,0,gl.RG,gl.UNSIGNED_BYTE,null);
@@ -2758,7 +2943,7 @@ function graphics(){
    m.y=y+rows;
    if(m.y===h){
      gl.generateMipmap(T);gl.deleteTexture(active[i]);active[i]=fresh[i];fresh[i]=null;
-     if(i)cloudsReady=true;else {W=w;woods.put(m.trees,m.pines)}
+     if(i){cloudsReady=true;cells=m.bytes;startPulse=-10}else {W=w;woods.put(m.trees,m.pines)}
      dirty=true;return true
    }
    gl.bindTexture(T,active[i]);return false
@@ -2791,7 +2976,7 @@ function graphics(){
      gl.uniform4f(lensLoc,sp.x*scale,canvas.height-sp.y*scale,shine,sp.px*scale);
      gl.uniformMatrix3fv(axesLoc,false,lunarAxes.map(a=>project(a,frame)).flat());
      gl.uniform3fv(lightLoc,project(lunarLight,frame));
-     gl.uniform1f(cloudLoc,cloudMix);gl.uniform3f(qualityLoc,cloudsReady?1:0,0,0);gl.uniform1f(waterClock,seaTime);
+     gl.uniform1f(cloudLoc,cloudMix);gl.uniform3f(qualityLoc,cloudsReady?1:0,0,0);gl.uniform1f(waterClock,seaTime);lightStorm();
      gl.drawArrays(gl.TRIANGLES,0,3)
    }
  };
