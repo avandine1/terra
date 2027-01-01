@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#02040a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Terra">
 <title>Terra</title>
 <style>
 *{box-sizing:border-box}
@@ -497,11 +500,25 @@ body[data-visible] :is(#world,#sun,#moon,#lunar,#conditions,#hint,nav){animation
   #load .satellite,body[data-visible] :is(#world,#sun,#moon,#lunar,#conditions,#hint,nav){animation:none}
   #load{transition:none}
 }
+
+#screenHelp{position:fixed;background:#071b28f7;color:#e5eef8;max-width:min(350px,90vw);max-height:84dvh;
+  font:14px/1.55 system-ui;border:1px solid #a7dcf133;border-radius:22px;padding:22px;box-shadow:0 14px 48px #0009}
+#screenHelp::backdrop{background:#01061199}
+#screenHelp h2{font:550 18px system-ui;margin:0}
+#screenHelp p{margin:12px 0;color:#bed1df}
+#screenHelp strong{font-weight:550;color:#e5f9fa}
+#screenHelp button{margin:18px 0 0 auto;padding:0 22px;width:auto;border-radius:22px;color:#092431;background:#9ef4e5;font-weight:600}
+@media (max-width:365px){#hint{font-size:10px;letter-spacing:.02em}}
+@media (pointer:coarse) and (orientation:portrait){
+ #brand{margin-top:env(safe-area-inset-top,0px)}
+ #lunar,#conditions,#info{margin-top:env(safe-area-inset-top,0px)}
+ #info{max-height:calc(100dvh - 104px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))}
+}
 </style></head>
 <body>
 <div id="brand"><svg viewBox="0 0 42 42" aria-hidden="true"><g transform="rotate(-32 21 21)"><circle cx="21" cy="21" r="13.8"/><ellipse cx="21" cy="21" rx="21" ry="5.9"/><path d="M7.6 17Q21 4 34.4 17M7.6 25Q21 38 34.4 25"/></g><circle cx="34" cy="5" r="2" fill="currentColor" stroke="none"/></svg>Terra</div>
 <canvas id="sky" aria-hidden="true"></canvas>
-<canvas id="world" tabindex="0" role="application" aria-label="Interactive Earth and Moon. Drag or use arrow keys to orbit. Shift drag to roll. Scroll, pinch, or use plus and minus to zoom. Space pauses camera motion. R resets the view."></canvas>
+<canvas id="world" tabindex="0" role="application" aria-label="Interactive Earth and Moon. Drag or use arrow keys to orbit. Twist two fingers or Shift drag to roll. Scroll, pinch, or use plus and minus to zoom. Space pauses camera motion. R resets the view."></canvas>
 <canvas id="sun" aria-label="Sun"></canvas>
 <canvas id="moon" aria-label="Moon at its current position, illuminated by the Sun"></canvas>
 <button id="conditions" aria-controls="info" title="Numerical weather and cloud opacity" data-state="loading"><svg viewBox="0 0 28 24"><path d="M7 20a5.6 5.6 0 1 1 .9-11.1 7.6 7.6 0 0 1 14.3 2.6A4.3 4.3 0 0 1 21 20Z"/></svg><span class="led"></span><span><span id="condition">Checking clouds…</span><small id="source">Numerical forecast</small></span></button>
@@ -512,9 +529,9 @@ body[data-visible] :is(#world,#sun,#moon,#lunar,#conditions,#hint,nav){animation
 <h2>Numerical weather</h2>
 <label for="cloudOpacity">Cloud opacity <output id="opacityValue" style="float:right">96%</output></label>
 <input type="range" id="cloudOpacity" min="0" max="100" value="96" style="width:100%;accent-color:#74ead3">
-<dl><dt>Forecast for</dt><dd id="validTime">Checking…</dd><dt>Model run</dt><dd id="runTime">—</dd><dt>GFS fields</dt><dd id="fieldNames">—</dd></dl>
+<dl><dt>Last check</dt><dd id="checkedTime">Checking…</dd><dt>Forecast for</dt><dd id="validTime">Checking…</dd><dt>Model run</dt><dd id="runTime">—</dd><dt>GFS fields</dt><dd id="fieldNames">—</dd></dl>
 <button id="retry">Refresh forecast</button>
-<p>Each page load checks the <a href="https://registry.opendata.aws/noaa-gfs-bdp-pds/" target="_blank" rel="noopener">NOAA Global Forecast System</a> for the nearest forecast hour. Forecast cloud cover constrains where clusters appear. Cloud water influences thickness. Press C or select the cloud icon to uncover the terrain. Cloud shapes and heights are stylized. Auroras and lightning are simulated. City lights follow population centres. Individual lights are illustrative.</p>
+<p>Terra checks the <a href="https://registry.opendata.aws/noaa-gfs-bdp-pds/" target="_blank" rel="noopener">NOAA Global Forecast System</a> on startup and every 15 minutes for the nearest forecast hour. Forecast cloud cover constrains where clusters appear. Cloud water influences thickness. Press C or select the cloud icon to uncover the terrain. Cloud shapes and heights are stylized. Auroras and lightning are simulated. City lights follow population centres. Individual lights are illustrative.</p>
 <p>Sunlight follows the UTC clock. Land elevation and ocean depth come from <a href="https://www.generic-mapping-tools.org/remote-datasets/earth-relief.html" target="_blank" rel="noopener">SRTM15+ via GMT</a> and Natural Earth geography. Peaks are smoothed and exaggerated. The mix of broadleaf trees and pines is estimated from latitude, elevation and region. If the feed is unavailable, the globe uses the last successful forecast or a dated 0.75° NOAA snapshot.</p>
 </section>
 <section id="spaceInfo">
@@ -529,6 +546,15 @@ body[data-visible] :is(#world,#sun,#moon,#lunar,#conditions,#hint,nav){animation
 <p>Stars from the <a href="https://github.com/astronexus/HYG-Database/tree/main/hyg" target="_blank" rel="noopener">HYG Database v4.1</a> by David Nash (Astronexus). The magnitude-limited subset and derived sky density map are adapted and shared under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. Brightness is compressed for display. Colors approximate the catalogued B−V index.</p>
 </section>
 </aside>
+<dialog id="screenHelp" aria-labelledby="screenTitle">
+ <h2 id="screenTitle">Full screen</h2>
+ <div id="appleScreen" hidden>
+  <p>In Safari, open the <strong>Page Menu</strong> and tap <strong>Hide Toolbar</strong>.</p>
+  <p>To open Terra without Safari’s controls, tap <strong>Share → Add to Home Screen</strong>. Turn on <strong>Open as Web App</strong> if shown, tap <strong>Add</strong>, then launch Terra from its icon.</p>
+ </div>
+ <p id="otherScreen" hidden>This browser can’t switch to full screen here. Open Terra directly in your browser and try its full screen or install option.</p>
+ <form method="dialog"><button>Done</button></form>
+</dialog>
 <div id="measure" hidden><span id="earthMark">Earth</span><span id="moonMark">Moon</span><div id="separation"><span id="km"></span></div></div><div id="locator" hidden></div>
 <div id="load" role="status" aria-live="polite">
   <svg viewBox="0 0 96 96" aria-hidden="true">
@@ -1308,7 +1334,7 @@ function decodeField(buffer,parameter){
  need(sum>0);
  return {values:output,valid,run,average:sum/count}
 }
-async function forecast(){
+async function forecast(previous){
  const hour=3600000,now=Date.now(),target=Math.round(now/hour)*hour;
  const start=Math.floor((now-4*hour)/(6*hour))*6*hour;
  for(const run of [start,start-6*hour,start-12*hour]){
@@ -1318,7 +1344,11 @@ async function forecast(){
    const control=new AbortController(),timer=setTimeout(()=>control.abort(),9500);
    const opts={signal:control.signal,credentials:'omit',referrerPolicy:'no-referrer'};
    try{
-     const res=await fetch(root+'.idx',opts);if(!res.ok)continue;
+     const res=await fetch(root+'.idx',{...opts,cache:'no-cache'});if(!res.ok)continue;
+     // A GFS cycle and forecast hour identify an immutable field pair.
+     if(previous&&previous.valid===target&&previous.run===run){
+       await res.text();return {unchanged:true}
+     }
      const rows=(await res.text()).trim().split('\n');
      async function field(match,code){
        const i=rows.findIndex(line=>line.includes(match)&&!line.includes('ave fcst'));
@@ -1480,31 +1510,54 @@ function prepareClouds(bytes){
 
 
 let cloudMix=.96,forecastData=null,loadingWeather=false;
-function updateClouds(){
+const forecastPeriod=15*60*1000;
+let nextCheck=0,forecastTimer;
+function checkForecast(){
+ const wait=nextCheck-Date.now();
+ if(wait<=0){updateClouds(true);return}
+ clearTimeout(forecastTimer);
+ forecastTimer=setTimeout(checkForecast,wait)
+}
+function updateClouds(automatic=false){
  if(loadingWeather)return;
+ clearTimeout(forecastTimer);
+ nextCheck=Date.now()+forecastPeriod;
+ forecastTimer=setTimeout(checkForecast,forecastPeriod);
  loadingWeather=true;$('retry').disabled=true;
+ const reuse=automatic===true&&forecastData?.water&&!forecastData.saved?
+   {run:forecastData.run,valid:forecastData.valid}:null;
+ if(automatic!==true||!forecastData){
  $('condition').textContent='Checking forecast…';$('source').textContent='NOAA · GFS';$('conditions').dataset.state='loading';
+ }
  const src=decodeField.toString()+forecast.toString()+
-   ';forecast().then(f=>{if(!f){postMessage(null);return}'+
+   ';forecast('+JSON.stringify(reuse)+').then(f=>{if(!f||f.unchanged){postMessage(f);return}'+
    'const packed=new Uint8Array(f.fraction.length*2);for(let i=0;i<f.fraction.length;i++){packed[2*i]=Math.round(f.fraction[i]*2.55);packed[2*i+1]=f.water?Math.round(255*(1-Math.exp(-5.2*f.water[i]))):Math.round(f.fraction[i]*1.1)}'+
    'postMessage({valid:f.valid,run:f.run,water:!!f.water,mean:f.mean,packed},[packed.buffer])})';
  const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
  const task=new Worker(url);
  // On a slow network build the bundled forecast while the live request
  // continues. A successful refresh replaces it without closing the view.
+ let complete=false;
+ const timeout=setTimeout(()=>finish(null),40000);
  const fallback=!forecastData?setTimeout(()=>finish(null,true),7000):null;
  function finish(f,interim=false){
+   if(complete)return;
    if(!interim){
+     complete=true;clearTimeout(timeout);
      clearTimeout(fallback);
      task.terminate();URL.revokeObjectURL(url);
    }
    loadingWeather=interim;$('retry').disabled=interim;
-   const first=!forecastData;if(f)forecastData=f;else if(first)forecastData=savedWeather();if(gl&&(f||first))prepareClouds(forecastData.packed)
+   const first=!forecastData,changed=!!f&&!f.unchanged;
+   if(changed)forecastData=f;
+   else if(first)forecastData=savedWeather();
+   if(gl&&(changed||first))prepareClouds(forecastData.packed);
    const current=forecastData;
    const label=date=>new Date(date).toISOString().slice(0,16).replace('T',' ')+' UTC';
    $('conditions').dataset.state=f?'gfs':'offline';
-   $('condition').textContent=f?'GFS clouds · '+label(f.valid).slice(-9):current.saved?'Saved forecast':'Previous forecast';
+   $('condition').textContent=f?'GFS clouds · '+label(current.valid).slice(-9):current.saved?'Saved forecast':'Previous forecast';
    $('source').textContent=f?'NOAA · 0.25° forecast grid':label(current.valid).slice(0,16)+' UTC';
+   $('checkedTime').textContent=interim?'Checking…':label(Date.now()).slice(-9);
    $('validTime').textContent=current?label(current.valid):'Offline';
    $('runTime').textContent=current?label(current.run):'—';
    $('fieldNames').textContent=current?(current.water?'Cover and cloud water':'Cloud cover'):'Generated';
@@ -1526,7 +1579,11 @@ $('cloudOpacity').oninput=e=>{
  $('veil').setAttribute('aria-label',amount?'Hide clouds (C)':'Show clouds (C)');
  cloudMix=e.target.value/100;$('opacityValue').textContent=e.target.value+'%';dirty=true;
 };
-addEventListener('pageshow',e=>{if(e.persisted)updateClouds()});
+// Mobile browsers may suspend timers while the screen is locked.
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden&&Date.now()>=nextCheck)checkForecast()
+});
+addEventListener('pageshow',e=>{if(e.persisted)updateClouds(true)});
 
 /* Equatorial vectors of date, with Y pointing north. The camera moves in
    inertial space. Greenwich rotates underneath at apparent sidereal time. */
@@ -2754,22 +2811,29 @@ function graphics(){
  }
 
 
- // Sample a luminous curtain at rising altitudes above each magnetic
- // oval. Earth-fixed coordinates keep the folds aligned through an orbit.
+ // Integrate one continuous curtain. A fixed set of concentric
+ // shells resolves into parallel stripes near the limb.
  vec3 aurora(vec3 foot,vec3 back,float b2,vec3 light){
-    if(b2>1.23)return vec3(0.);
+    const float low=1.055,high=1.107;
+    if(b2>=high*high)return vec3(0.);
     const vec3 pole=vec3(-.152,.987,.049);
-    vec3 center=normalize(foot+back*sqrt(max(0.,1.17-b2)));
-    if(abs(dot(center,pole))<.786||dot(center,light)>.07)return vec3(0.);
+    float inner=sqrt(max(0.,low*low-b2));
+    float outer=sqrt(high*high-b2);
+    float span=outer-inner;
+    vec3 center=normalize(foot+back*(.5*(outer+inner)));
+    // Conservative bounds include both ends of a grazing ray.
+    if(abs(dot(center,pole))<.84-.5*span||dot(center,light)>.5*span)return vec3(0.);
     vec3 sum=vec3(0.);
-    // Slowly carry folds along the oval, separately from the camera.
     float t=quality.z;
     float angle=.009*t;
     float c=cos(angle),s=sin(angle);
-    for(int i=0;i<6;i++){
-       float h=(float(i)+.5)/6.;
-       float r=1.055+.052*h;
-       float chord=sqrt(max(.0,r*r-b2));
+    // Use short equal path segments, including at a tangent where a
+    // constant altitude increment would leap over the folded band.
+    float count=clamp(ceil(span*116.),8.,40.);
+    for(int i=0;i<40;i++){
+       if(float(i)>=count)break;
+       float chord=inner+(float(i)+.5)*span/count;
+       float h=clamp((sqrt(b2+chord*chord)-low)/(high-low),0.,1.);
        vec3 n=normalize(foot+back*chord);
        float axis=dot(n,pole);
        vec3 ring=normalize(n-pole*axis+vec3(.00001));
@@ -2782,11 +2846,11 @@ function graphics(){
        float veil=exp(-band*band*6100.)*.38+exp(-band*band*49000.)*.85;
        float rays=noiseAt(.51*drift+.014*fold+vec3(.34,.0008*t,.08));
        float night=1.-smoothstep(-.4,-.035,dot(n,light));
-       float layer=night*smoothstep(.0,.077,chord)*sin(pi*h)*(1.-.53*h);
+       float layer=night*sin(pi*h)*(1.-.53*h);
        float folds=smoothstep(-.19,.24,slow+.45*fold+.147*wave)*(.82+.7*rays);
        sum+=mix(vec3(.095,1.,.56),vec3(.06,.64,1.),h*h)*veil*layer*folds;
     }
-    return sum*.123;
+    return sum*(.738/count)*min(2.05,span/.052);
  }
 
  vec4 scene(){
@@ -3423,6 +3487,7 @@ function graphics(){
    let target=i?gl.RG:gl.RGBA;
    gl.activeTexture(gl.TEXTURE0+i);
    if(!y){
+      if(fresh[i])gl.deleteTexture(fresh[i]);
       fresh[i]=gl.createTexture();gl.bindTexture(T,fresh[i]);
       gl.texParameteri(T,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(T,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
@@ -3554,19 +3619,38 @@ function resize(){
  if(mode)positionFinder();
  lastSky=null;dirty=true;
 }
-$('phaseBig').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else if(document.fullscreenEnabled)$('phaseBig').requestFullscreen()};
+$('phaseBig').onclick=()=>toggleScreen($('phaseBig'));
 resize();refreshClock();addEventListener('resize',()=>{resize()});
 let idle,hintTimer;
 function wake(){document.body.classList.remove('quiet');clearTimeout(idle);idle=setTimeout(()=>document.body.classList.add('quiet'),4200)}
 function hideHint(){document.body.classList.add('hide')}
-if(matchMedia('(pointer:coarse)').matches)$('hint').textContent='Drag to orbit   ·   Pinch to zoom';
+if(navigator.maxTouchPoints||matchMedia('(pointer:coarse)').matches)$('hint').textContent='Drag to orbit  ·  Pinch to zoom  ·  Twist to rotate';
 addEventListener('pointermove',wake);addEventListener('pointerdown',()=>{wake();hideHint()});
 document.querySelector('nav').addEventListener('pointerenter',hideHint);
 const points=new Map();
-let prev,stamp;
+let prev,stamp,pairMoved=false;
 function centroid(){
- let [a,b]=points.values();
- return b?[(a[0]+b[0])/2,(a[1]+b[1])/2,Math.hypot(a[0]-b[0],a[1]-b[1])]:[...a,0]
+ const [a,b]=points.values();
+ if(!b)return [...a,0,0];
+ const dx=b[0]-a[0],dy=b[1]-a[1];
+ return [(a[0]+b[0])*.5,(a[1]+b[1])*.5,Math.hypot(dx,dy),Math.atan2(dy,dx)]
+}
+// Both fingers generate separate events. Use their positions together
+// once per frame so a symmetric pinch or twist cannot nudge the orbit.
+function applyPair(){
+ if(!pairMoved)return;
+ pairMoved=false;
+ if(points.size!==2)return;
+ const pt=centroid();
+ const speed=1.1*orbitRate()/radius;
+ let roll=0;
+ if(prev[2]>10&&pt[2]>10){
+   const delta=pt[3]-prev[3];
+   roll=Math.atan2(Math.sin(delta),Math.cos(delta));
+   userZoom(target*pt[2]/prev[2]);zoom=target
+ }
+ orbit((prev[0]-pt[0])*speed,(pt[1]-prev[1])*speed,roll);
+ prev=pt;vx=vy=0
 }
 function orbitRate(){
  const z=Math.max(.54,zoom);
@@ -3577,15 +3661,15 @@ function magnify(value){
  const minZoom=lunarOrbit ? .08:.008;target=clamp(value,minZoom,18);$('out').disabled=target<=minZoom;$('in').disabled=target>=18;dirty=true
 }
 canvas.onpointerdown=e=>{
- if(e.button!==0)return;
+ if(e.button!==0||points.size>=2)return;
  canvas.setPointerCapture(e.pointerId);
  points.set(e.pointerId,[e.clientX,e.clientY]);prev=centroid();stamp=performance.now();vx=vy=0;
 };
 canvas.onpointermove=e=>{
  if(!points.has(e.pointerId))return;
  points.set(e.pointerId,[e.clientX,e.clientY]);
+ if(points.size===2){pairMoved=true;return}
  let pt=centroid(),dx=pt[0]-prev[0],dy=pt[1]-prev[1],now=performance.now(),dt=Math.max(9,now-stamp)/1000;
- if(prev[2]>1&&pt[2]>1){userZoom(target*pt[2]/prev[2]);zoom=target}
  const speed=1.1*orbitRate()/radius,a=-dx*speed,b=dy*speed;
  if(e.shiftKey){orbit(0,0,-a);vx=vy=0;stamp=now;prev=pt;return}
  orbit(a,b);
@@ -3593,11 +3677,17 @@ canvas.onpointermove=e=>{
  stamp=now;prev=pt
 };
 function release(e){
- if(!points.delete(e.pointerId))return;
- if(points.size){prev=centroid();vx=vy=0}
- if(performance.now()-stamp>75||!playing)vx=vy=0;
+ if(!points.has(e.pointerId))return;
+ if(e.type==='pointerup')applyPair();
+ pairMoved=false;
+ points.delete(e.pointerId);
+ if(points.size){prev=centroid();vx=vy=0;stamp=performance.now()}
+ if(e.type!=='pointerup'||performance.now()-stamp>75||!playing)vx=vy=0;
 }
 canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=release;
+for(const name of ['gesturestart','gesturechange','gestureend']){
+ canvas.addEventListener(name,e=>e.preventDefault(),{passive:false})
+}
 canvas.addEventListener('wheel',e=>{
  e.preventDefault();hideHint();wake();
  userZoom(target*Math.exp(-clamp(e.deltaY*(e.deltaMode?16:1),-350,350)*.00165))
@@ -3612,16 +3702,45 @@ $('spin').onclick=()=>{mode='';exitMoon();playing=!playing;vx=vy=0;status()};
 $('in').onclick=()=>userZoom(target*1.3);
 $('out').onclick=()=>userZoom(target/1.3);
 $('home').onclick=()=>{lunarOrbit=false;savedEarth=null;exitMoon(true);vx=vy=0;compose()};
-if(!document.fullscreenEnabled){$('full').hidden=true;$('full').style.display='none';$('full').previousElementSibling.style.display='none'}
-$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
-document.onfullscreenchange=()=>{
- let full=!!document.fullscreenElement;
- $('full').setAttribute('aria-label',full?'Exit full screen':'Full screen');
- $('full').querySelector('path').setAttribute('d',full?'M9 4v5H4m16 0h-5V4M4 15h5v5m6 0v-5h5':'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5')
-};
+const root=document.documentElement,fullButton=$('full');
+const screenElement=()=>document.fullscreenElement||document.webkitFullscreenElement;
+const nativeFull=!!((document.fullscreenEnabled&&root.requestFullscreen)||(document.webkitFullscreenEnabled&&root.webkitRequestFullscreen));
+const installed=navigator.standalone||matchMedia('(display-mode: standalone)').matches;
+const appleMobile=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+if(!nativeFull&&installed){
+ fullButton.hidden=true;fullButton.style.display=fullButton.previousElementSibling.style.display='none';
+}
+function screenState(){
+ const full=!!screenElement();
+ fullButton.setAttribute('aria-label',full?'Exit full screen':nativeFull?'Full screen':'Full screen options');
+ fullButton.setAttribute('aria-pressed',String(full));
+ fullButton.querySelector('path').setAttribute('d',full?'M9 4v5H4m16 0h-5V4M4 15h5v5m6 0v-5h5':'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5')
+}
+function screenHelp(){
+ $('appleScreen').hidden=!appleMobile;
+ $('otherScreen').hidden=appleMobile;
+ if(!$('screenHelp').open)$('screenHelp').showModal()
+}
+async function toggleScreen(el){
+ try{
+   if(screenElement()){
+     if(document.exitFullscreen)await document.exitFullscreen();
+     else await document.webkitExitFullscreen()
+   }else if(document.fullscreenEnabled&&el.requestFullscreen){
+     await el.requestFullscreen({navigationUI:'hide'})
+   }else if(document.webkitFullscreenEnabled&&el.webkitRequestFullscreen){
+     el.webkitRequestFullscreen()
+   }else if(!installed)screenHelp()
+ }catch{screenHelp()}
+}
+fullButton.onclick=()=>toggleScreen(root);
+document.addEventListener('fullscreenchange',screenState);
+document.addEventListener('webkitfullscreenchange',screenState);
+document.addEventListener('webkitfullscreenerror',screenHelp);
+screenState();
 addEventListener('keydown',e=>{
  if(!visible)return;
- if(e.altKey||e.ctrlKey||e.metaKey)return;
+ if(e.altKey||e.ctrlKey||e.metaKey||$('screenHelp').open)return;
  if(e.target.type==='range')return;
  let step=.14*orbitRate();
  switch(e.key){
@@ -3638,7 +3757,7 @@ addEventListener('keydown',e=>{
    case 'b':case 'B':showSpan();break;
    case 'c':case 'C':$('veil').click();break;
    case 'r':case 'R':$('home').click();break;
-   case 'f':case 'F':if(document.fullscreenEnabled)$('full').click();break;
+   case 'f':case 'F':if(!$('full').hidden)$('full').click();break;
    default:return
  }
  e.preventDefault();wake();hideHint()
@@ -3697,6 +3816,7 @@ function animate(now){
      }
    }
    refreshClock();
+   applyPair();
    if(!points.size&&playing){
      if(Math.abs(vx)+Math.abs(vy)>.00005)orbit(vx*dt,vy*dt);
      let turn=autoDirection*dt*.018*clamp((now-orbitStart)/4800,0,1)*Math.min(1,orbitRate());
