@@ -2811,15 +2811,17 @@ function graphics(){
  }
 
 
- // Integrate one continuous curtain. A fixed set of concentric
- // shells resolves into parallel stripes near the limb.
- vec3 aurora(vec3 foot,vec3 back,float b2,vec3 light){
+ // Integrate either side of the ray's closest point to Earth. The
+ // near and far intervals meet at the tangent above the magnetic oval.
+ vec3 aurora(vec3 foot,vec3 back,float b2,vec3 light,bool farSide){
     const float low=1.055,high=1.107;
     if(b2>=high*high)return vec3(0.);
     const vec3 pole=vec3(-.152,.987,.049);
     float inner=sqrt(max(0.,low*low-b2));
     float outer=sqrt(high*high-b2);
+    if(!farSide&&distanceR<high)outer=min(outer,sqrt(max(0.,distanceR*distanceR-b2)));
     float span=outer-inner;
+    if(span<=0.)return vec3(0.);
     vec3 center=normalize(foot+back*(.5*(outer+inner)));
     // Conservative bounds include both ends of a grazing ray.
     if(abs(dot(center,pole))<.84-.5*span||dot(center,light)>.5*span)return vec3(0.);
@@ -2827,12 +2829,15 @@ function graphics(){
     float t=quality.z;
     float angle=.009*t;
     float c=cos(angle),s=sin(angle);
-    // Use short equal path segments, including at a tangent where a
-    // constant altitude increment would leap over the folded band.
-    float count=clamp(ceil(span*116.),8.,40.);
-    for(int i=0;i<40;i++){
-       if(float(i)>=count)break;
-       float chord=inner+(float(i)+.5)*span/count;
+    // Anchor the samples to the tangent. As the horizon moves, only
+    // the ends change length, leaving the rest of the curtain stable.
+    const float stride=.0065;
+    float first=floor(inner/stride)*stride;
+    for(int i=0;i<54;i++){
+       float start=first+float(i)*stride;
+       if(start>=outer)break;
+       float lo=max(start,inner),hi=min(start+stride,outer);
+       float chord=.5*(lo+hi);
        float h=clamp((sqrt(b2+chord*chord)-low)/(high-low),0.,1.);
        vec3 n=normalize(foot+back*chord);
        float axis=dot(n,pole);
@@ -2846,11 +2851,19 @@ function graphics(){
        float veil=exp(-band*band*6100.)*.38+exp(-band*band*49000.)*.85;
        float rays=noiseAt(.51*drift+.014*fold+vec3(.34,.0008*t,.08));
        float night=1.-smoothstep(-.4,-.035,dot(n,light));
-       float layer=night*sin(pi*h)*(1.-.53*h);
+       float layer=(hi-lo)*night*sin(pi*h)*(1.-.53*h);
        float folds=smoothstep(-.19,.24,slow+.45*fold+.147*wave)*(.82+.7*rays);
        sum+=mix(vec3(.095,1.,.56),vec3(.06,.64,1.),h*h)*veil*layer*folds;
     }
-    return sum*(.738/count)*min(2.05,span/.052);
+    // Limit the brightness of long grazing paths continuously across
+    // both halves without normalizing away the last visible sliver.
+    float gain=mix(1.,.35,smoothstep(.84,1.14,b2));
+    return sum*(.738*gain/(high-low));
+ }
+ vec4 addAurora(vec4 base,vec3 glow){
+    if(glow.g<=.0001)return base;
+    float a=base.a+(1.-base.a)*min(1.,max(glow.g,glow.b));
+    return vec4((base.rgb*base.a+glow)/a,a);
  }
 
  vec4 scene(){
@@ -2944,6 +2957,12 @@ function graphics(){
        col+=aura*(.065+.16*lightSide)*pow(limb,10.);
        result=vec4(col,1.);
     }
+    // The far curtain is behind terrain, trees and clouds. Only rays
+    // that clear the globe carry this light through the limb haze.
+    if(groundT<0.&&b2>1.&&b2<1.107*1.107){
+       vec3 farGlow=aurora(foot,-back,b2,light,true);
+       result=addAurora(result,farGlow*smoothstep(1.,1.045,b2));
+    }
     vec4 tree=texelFetch(treetops,ivec2(gl_FragCoord.xy),0);
     if(tree.a>.001){
        vec3 data=tree.rgb/tree.a;
@@ -2991,11 +3010,7 @@ function graphics(){
        float alpha=puff.a+(1.-puff.a)*result.a;
        result=vec4((result.rgb*result.a*(1.-puff.a)+puff.rgb*puff.a)/max(.001,alpha),alpha);
     }
-    vec3 polar=aurora(foot,back,b2,light);
-    if(polar.g>.0001){
-       float alpha=result.a+(1.-result.a)*min(1.,polar.g);
-       result=vec4((result.rgb*result.a+polar)/alpha,alpha);
-    }
+    result=addAurora(result,aurora(foot,back,b2,light,false));
     if(length(moonCentre)<distanceR)result=mix(result,moon,moon.a);
     return result;
  }
