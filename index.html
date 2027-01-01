@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="terra-build" content="202701012046">
+<!-- Use a higher UTC YYYYMMDDHHmm build for each Pages release. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#02040a">
 <meta name="mobile-web-app-capable" content="yes">
@@ -503,6 +505,11 @@ body[data-visible] :is(#world,#sun,#moon,#lunar,#conditions,#hint,nav){animation
 
 #screenHelp{position:fixed;background:#071b28f7;color:#e5eef8;max-width:min(350px,90vw);max-height:84dvh;
   font:14px/1.55 system-ui;border:1px solid #a7dcf133;border-radius:22px;padding:22px;box-shadow:0 14px 48px #0009}
+#terraBuild:not([hidden]){display:flex;align-items:center;gap:8px;justify-content:space-between;margin:16px 0 4px;padding-top:14px;border-top:1px solid #a7dcf12e}
+#terraBuild strong{font-size:13px;font-weight:550}
+#buildNote{display:block;color:#aec1d5;font-size:11px;font-variant-numeric:tabular-nums}
+#reloadTerra{width:auto;flex-shrink:0;padding:0 11px;height:37px;color:#9ef4e5;border-radius:11px;background:#153747;font:550 12px system-ui}
+#reloadTerra:hover{background:#214b5c}
 #screenHelp::backdrop{background:#01061199}
 #screenHelp h2{font:550 18px system-ui;margin:0}
 #screenHelp p{margin:12px 0;color:#bed1df}
@@ -531,6 +538,10 @@ body[data-visible] :is(#world,#sun,#moon,#lunar,#conditions,#hint,nav){animation
 <input type="range" id="cloudOpacity" min="0" max="100" value="96" style="width:100%;accent-color:#74ead3">
 <dl><dt>Last check</dt><dd id="checkedTime">Checking…</dd><dt>Forecast for</dt><dd id="validTime">Checking…</dd><dt>Model run</dt><dd id="runTime">—</dd><dt>GFS fields</dt><dd id="fieldNames">—</dd></dl>
 <button id="retry">Refresh forecast</button>
+<div id="terraBuild" hidden>
+ <div><strong>Terra build</strong><span id="buildNote" role="status">Web version</span></div>
+ <button id="reloadTerra" type="button">Reload latest</button>
+</div>
 <p>Terra checks the <a href="https://registry.opendata.aws/noaa-gfs-bdp-pds/" target="_blank" rel="noopener">NOAA Global Forecast System</a> on startup and every 15 minutes for the nearest forecast hour. Forecast cloud cover constrains where clusters appear. Cloud water influences thickness. Press C or select the cloud icon to uncover the terrain. Cloud shapes and heights are stylized. Auroras and lightning are simulated. City lights follow population centres. Individual lights are illustrative.</p>
 <p>Sunlight follows the UTC clock. Land elevation and ocean depth come from <a href="https://www.generic-mapping-tools.org/remote-datasets/earth-relief.html" target="_blank" rel="noopener">SRTM15+ via GMT</a> and Natural Earth geography. Peaks are smoothed and exaggerated. The mix of broadleaf trees and pines is estimated from latitude, elevation and region. If the feed is unavailable, the globe uses the last successful forecast or a dated 0.75° NOAA snapshot.</p>
 </section>
@@ -593,7 +604,7 @@ body[data-visible] :is(#world,#sun,#moon,#lunar,#conditions,#hint,nav){animation
 </nav>
 <script>
 'use strict';
-// All surfaces are synthesized locally. Only NOAA numerical weather fields use the network.
+// All surfaces are synthesized locally. Live data comes from NOAA. Installed copies also check this page for updates.
 // Natural Earth, public domain, https://www.naturalearthdata.com/
 // 1:50m land, lakes and rivers. 1:10m physical regions and populated places.
 // Coordinates use signed delta coding in hundredths of a degree.
@@ -3760,6 +3771,61 @@ const root=document.documentElement,fullButton=$('full');
 const screenElement=()=>document.fullscreenElement||document.webkitFullscreenElement;
 const nativeFull=!!((document.fullscreenEnabled&&root.requestFullscreen)||(document.webkitFullscreenEnabled&&root.webkitRequestFullscreen));
 const installed=navigator.standalone||matchMedia('(display-mode: standalone)').matches;
+// Check the start of this same HTML file on launch and resume. A Home
+// Screen icon can otherwise restore a suspended page indefinitely.
+function watchBuild(){
+ if(!/^https?:$/.test(location.protocol))return;
+ const row=$('terraBuild'),reload=$('reloadTerra'),note=$('buildNote');
+ const build=document.querySelector('meta[name="terra-build"]').content;
+ const label='Build '+build;
+ row.hidden=false;
+ note.textContent=label;
+ let busy=false,lastCheck=0;
+ async function check(manual=false){
+   if(busy||(!manual&&(document.hidden||Date.now()-lastCheck<3000)))return;
+   busy=true;lastCheck=Date.now();
+   reload.disabled=true;
+   if(manual)note.textContent='Checking…';
+   const controller=new AbortController();
+   const limit=setTimeout(()=>controller.abort(),8000);
+   try{
+     const probe=new URL(location.href);
+     probe.search='?terraCheck='+Date.now();
+     const res=await fetch(probe,{headers:{Range:'bytes=0-511'},cache:'no-store',mode:'same-origin',signal:controller.signal});
+     if(!res.ok||!res.headers.get('content-type')?.includes('text/html'))throw Error('App unavailable');
+     const first=(await res.text()).slice(0,512);
+     const published=first.match(/<meta name="terra-build" content="(\d{12})">/)?.[1];
+     if(!published)throw Error('Missing build identifier');
+     // Also notice a changed HTML size if a deployment reused a build ID.
+     const bytes=Number(res.headers.get('content-range')?.split('/')[1]);
+     const localBytes=performance.getEntriesByType('navigation')[0]?.decodedBodySize;
+     const changed=published===build&&bytes>0&&localBytes>0&&bytes!==localBytes;
+     const key=changed?published+'-'+bytes:published;
+     const next=new URL(location.href);
+     if(manual||((published>build||changed)&&next.searchParams.get('terraBuild')!==key)){
+       next.searchParams.set('terraBuild',key);
+       if(manual)next.searchParams.set('refresh',String(Date.now()));
+       else next.searchParams.delete('refresh');
+       note.textContent='Updating…';
+       location.replace(next.href);
+       return
+     }
+     note.textContent=label
+   }catch{
+     if(manual)note.textContent='Couldn’t connect. Try again.';
+     lastCheck=0
+   }finally{
+     clearTimeout(limit);reload.disabled=false;busy=false
+   }
+ }
+ reload.onclick=()=>check(true);
+ if(!installed)return;
+ addEventListener('pageshow',()=>check());
+ addEventListener('online',()=>check());
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)check()});
+}
+watchBuild();
+
 const appleMobile=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 if(!nativeFull&&installed){
  fullButton.hidden=true;fullButton.style.display=fullButton.previousElementSibling.style.display='none';
